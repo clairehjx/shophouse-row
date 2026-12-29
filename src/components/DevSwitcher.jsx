@@ -13,17 +13,17 @@ export default function DevSwitcher({ session, onSwitch, onReset }) {
   }, [session]);
 
   return (
-    <div className="fixed bottom-3 right-3 z-50 text-sm">
+    <div className="fixed top-20 left-3 z-50 text-sm">
       {open && (
         <div className="panel p-3 mb-2 w-56 max-h-80 overflow-y-auto">
-          <div className="pixel-text text-[10px] text-inksoft mb-2">Play as… (dev)</div>
+          <div className="pixel-text text-[13px] text-inksoft mb-2">Play as… (dev)</div>
           <div className="grid grid-cols-2 gap-1">
             {players.map((p) => (
               <button
                 key={p.id}
                 onClick={() => { onSwitch(p.id); setOpen(false); }}
-                className={`text-xs rounded-lg px-2 py-1 border-2 text-left truncate ${
-                  session?.id === p.id ? 'bg-peach border-[#d98a4f] text-paper' : 'bg-cream border-parch text-inksoft hover:bg-paper'
+                className={`text-sm rounded-lg px-2 py-1 border-2 text-left truncate ${
+                  session?.id === p.id ? 'bg-peach border-[#d98a4f] text-white' : 'bg-cream border-parch text-inksoft hover:bg-paper'
                 }`}
               >
                 {p.name}{p.setupComplete ? '' : ' ·new'}
@@ -32,7 +32,7 @@ export default function DevSwitcher({ session, onSwitch, onReset }) {
           </div>
           <button
             onClick={onReset}
-            className="mt-2 w-full text-xs rounded-lg px-2 py-1 border-2 border-rose text-rose hover:bg-rose hover:text-paper transition"
+            className="mt-2 w-full text-sm rounded-lg px-2 py-1 border-2 border-rose text-rose hover:bg-rose hover:text-white transition"
           >
             ↺ Reset all data
           </button>
@@ -40,9 +40,9 @@ export default function DevSwitcher({ session, onSwitch, onReset }) {
       )}
       <button
         onClick={() => setOpen((v) => !v)}
-        className="pixel-text text-[10px] bg-ink text-paper rounded-full px-3 py-2 shadow-cozy"
+        className="pixel-text text-[13px] bg-ink text-white nib px-3 py-2"
       >
-        🛠 dev
+        dev
       </button>
     </div>
   );

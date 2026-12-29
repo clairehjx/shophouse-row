@@ -314,9 +314,9 @@ export function placeableName(itemId, creations = []) {
 // --- Placement layer / solidity (derived from the itemId, never stored) ---
 // Floor tiles = custom pixel creations: drawn flat under everything, walkable.
 export function isFloorTile(itemId) { return typeof itemId === 'string' && itemId.startsWith('creation:'); }
-// Furniture = the 24px catalogue pieces: solid (you walk around them).
+// Furniture = the 24px catalogue pieces: solid (you walk around them), except the rug.
 export function isFurniture(itemId) { return resolveItem(itemId)?.category === 'furniture'; }
-export function isSolid(itemId) { return isFurniture(itemId); }
+export function isSolid(itemId) { return isFurniture(itemId) && itemId !== 'rug'; }
 
 // --- Rotation (furniture & floor tiles) -------------------------------------
 // Rotation is stored on the placement as `rot` ∈ {0,1,2,3} = number of 90° clockwise
@@ -581,7 +581,7 @@ export const ITEMS = [
   { id: 'ruler', name: 'Ruler', category: 'stationery', sprite: ruler },
   { id: 'eraser', name: 'Eraser', category: 'stationery', sprite: eraser },
   // furniture (24-ish wide; solid & movable per InteriorPlan.MD)
-  { id: 'armchair', name: 'Cozy Armchair', category: 'furniture', sprite: armchair },
+  { id: 'armchair', name: 'Cosy Armchair', category: 'furniture', sprite: armchair },
   { id: 'sofa', name: 'Sofa', category: 'furniture', sprite: sofa },
   { id: 'bed', name: 'Bed', category: 'furniture', sprite: bed },
   { id: 'table', name: 'Round Table', category: 'furniture', sprite: roundTable },

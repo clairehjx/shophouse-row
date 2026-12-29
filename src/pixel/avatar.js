@@ -59,7 +59,7 @@ export const DEFAULT_AVATAR = {
 };
 
 // Draw a full avatar at logical offset (ox, oy) on a pixel canvas.
-// opts.step: 0 = idle (front), 1/2 = walk frames (legs stride).
+// opts.step: 0 = idle, 1/2 = walk frames (legs stride). opts.back: seen from behind.
 export function drawAvatar(ctx, scale, a = DEFAULT_AVATAR, ox = 0, oy = 0, opts = {}) {
   const P = (x, y, w, h, color) => px(ctx, ox + x, oy + y, w, h, color, scale);
 
@@ -107,7 +107,7 @@ export function drawAvatar(ctx, scale, a = DEFAULT_AVATAR, ox = 0, oy = 0, opts 
   P(11, 23, 10, 2, clothD);
   P(9, 15, 2, 3, cloth); // shoulders / short sleeves
   P(21, 15, 2, 3, cloth);
-  drawOutfitDetail(P, outfit.key, { cloth, clothD, clothHi });
+  if (!opts.back || outfit.key === 'dress' || outfit.key === 'stripes') drawOutfitDetail(P, outfit.key, { cloth, clothD, clothHi });
 
   // ---- Head ----
   P(12, 3, 8, 2, skin);
@@ -117,12 +117,18 @@ export function drawAvatar(ctx, scale, a = DEFAULT_AVATAR, ox = 0, oy = 0, opts 
   P(10, 9, 1, 2, skin);
   P(21, 9, 1, 2, skin);
 
-  // ---- Face ----
-  P(13, 9, 1, 2, eye);
-  P(18, 9, 1, 2, eye);
-  P(12, 11, 1, 1, blush);
-  P(19, 11, 1, 1, blush);
-  P(15, 12, 2, 1, skinD); // mouth
+  if (opts.back) {
+    // The back of the head is all hair
+    P(11, 5, 10, HAIR_STYLES[a.hairStyle] === 'buzz' ? 4 : 8, hair);
+    P(12, 11, 8, 1, hairD);
+  } else {
+    // ---- Face ----
+    P(13, 9, 1, 2, eye);
+    P(18, 9, 1, 2, eye);
+    P(12, 11, 1, 1, blush);
+    P(19, 11, 1, 1, blush);
+    P(15, 12, 2, 1, skinD); // mouth
+  }
 
   // ---- Hair (over head) ----
   drawHair(P, a.hairStyle, { hair, hairD });

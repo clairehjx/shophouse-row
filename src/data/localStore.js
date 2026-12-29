@@ -1,7 +1,6 @@
 // Local-first data store. Everything lives in localStorage so the game is fully
 // playable in one browser with no backend. The async function signatures here are
-// the contract `api.js` exposes to the UI; Phase 5 swaps this file's internals for
-// Supabase serverless calls WITHOUT changing api.js or the screens.
+// the contract `api.js` exposes to the UI, and cloudStore.js has the same ones.
 import { hashCode } from './hash.js';
 import { SHOP_TYPES } from '../pixel/shophouse.js';
 import { startingInventory, resolveItem, FURNITURE_IDS } from '../pixel/items.js';

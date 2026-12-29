@@ -12,9 +12,9 @@ export default defineConfig({
       manifest: {
         name: 'Shophouse Row',
         short_name: 'Shophouse',
-        description: 'A cozy pixel-art shop street to decorate, visit friends, and trade.',
-        theme_color: '#f4a96b',
-        background_color: '#dcf1f7',
+        description: 'A cosy street of little shops to decorate, visit friends, and trade.',
+        theme_color: '#245f59',
+        background_color: '#e9c79b',
         display: 'standalone',
         orientation: 'any',
         icons: [
@@ -28,5 +28,7 @@ export default defineConfig({
       },
     }),
   ],
+  // Three.js changes less often than the game, so it gets its own file
+  build: { chunkSizeWarningLimit: 800, rollupOptions: { output: { manualChunks: { three: ['three'] } } } },
   server: { port: 5173, open: false },
 })

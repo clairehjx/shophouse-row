@@ -6,7 +6,7 @@ import ItemSprite from './ItemSprite.jsx';
 export default function ConsumeAnimation({ avatar, itemId, verb }) {
   const drink = verb === 'Sipped';
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30">
+    <div className="veil">
       <div className="panel p-6 flex flex-col items-center">
         <div className="relative">
           <div className="chew"><Avatar data={avatar} scale={6} /></div>
@@ -16,7 +16,7 @@ export default function ConsumeAnimation({ avatar, itemId, verb }) {
             </div>
           </div>
         </div>
-        <div className="pixel-text text-sm text-ink mt-3">{drink ? 'Sip~ 🧋' : 'Yum! 😋'}</div>
+        <div className="heading text-ink mt-3">{drink ? 'Sip~' : 'Yum!'}</div>
       </div>
     </div>
   );

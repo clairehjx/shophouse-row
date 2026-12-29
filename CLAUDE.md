@@ -1,33 +1,47 @@
 # CLAUDE.md — Shophouse Row
 
-Cozy **pixel-art multiplayer** game: each friend runs a shophouse on a shared street —
-walk around (top-down), decorate (2 floors + pixel editor), and visit friends to leave
-notes, **trade**, and **gift**. Built for a group of ~14 girls (Claire H. = admin).
+Cozy **HD-2D multiplayer** game (pixel art in a real 3D world): each friend runs a shophouse on a
+shared street, walks around, decorates (2 floors + pixel editor), and visits friends to leave notes,
+**trade** and **gift**. Built for a group of 15 (Claire H. = admin).
 
 ## Stack
-- **React 18 + Vite + Tailwind**. Hand-rolled **Canvas pixel engine** — *no game engine*.
+- **React 18 + Vite + Tailwind** for the panels, **three.js r170** for everything behind them.
+- Look and feel follow Bubble Tea Rush: cream paper with stepped corners, Jersey 15 + M PLUS Rounded 1c.
 - **PWA** (`vite-plugin-pwa`, installable/offline). Icons via `scripts/gen-icons.mjs`.
-- **Cloud backend:** Supabase (Postgres) + Vercel serverless functions in `api/`.
+- **Backend:** Neon (Postgres) + Vercel serverless functions in `api/`.
 
 ## The data-layer seam (most important pattern)
 The whole UI imports only **`src/data/api.js`**, which picks a backend:
-- `src/data/localStore.js` — local-first (localStorage), used by `npm run dev`.
-- `src/data/cloudStore.js` — calls relative `/api/*`, used in **production builds**.
-- Switch = `import.meta.env.PROD` (NOT an env var — a past bug; the empty
-  `VITE_SUPABASE_URL` silently forced local mode). Both stores expose the *same*
+- `src/data/localStore.js`: local-first (localStorage), used by `npm run dev`.
+- `src/data/cloudStore.js`: calls relative `/api/*`, used in **production builds**.
+- Switch = `import.meta.env.PROD` (NOT an env var, a past bug). Both stores expose the *same*
   function names; never call a store directly from a screen.
 
 ## Layout
 ```
-src/pixel/    engine.js (drawSprite), avatar.js (procedural avatar), shophouse.js
-              (SHOP_TYPES, STREET_ORDER, AWNING_COLORS), icons.js, items.js
-src/data/     api.js (seam) · localStore.js · cloudStore.js · hash.js
-src/components ShopRoom (walkable room), InteriorRoom, PixelEditor, Placeable,
-              ShelfGrid, ItemSprite, Avatar, TopBar, DevSwitcher, InstallPrompt …
-src/screens/  Login, AvatarCreator, Street, MyShop, VisitShop, Inbox, Trades, Bag
-api/          _lib.js (handlers + supabase + jwt) · login.js · rpc.js  (Vercel funcs)
-supabase/schema.sql · scripts/ (seed, set-code, give-treats, gen-icons, make-invite.py)
+src/world/    world.js (light, camera, day/dusk/night, taps) · post.js (finishing passes: depth of field,
+              bloom, grading) · air.js (light shafts, mist) · street.js · room.js (walking, arranging) ·
+              shophouse3d.js · furniture.js · character.js (solid figures from the avatar art) ·
+              kit.js (merged boxes, solid(), voxels(), signs)
+src/pixel/    engine.js, avatar.js, items.js, shophouse.js (SHOP_TYPES, STREET_ORDER), icons.js, themes.js,
+              roomGeom.js, roomEngine.js (draws the floor)
+src/data/     api.js (seam) · localStore.js · cloudStore.js · hash.js · sessionLogic.js
+src/components TopBar, Side (panel frame), Controls (keys + pad), PixelEditor, ShelfGrid, Avatar …
+src/screens/  Login, AvatarCreator, Street, Shop (yours and friends'), Setup (Decorate), Inbox, Trades, Bag, News
+api/          _db.js · _lib.js (rules + jwt) · login.js · rpc.js
+db/schema.sql · scripts/ (db-setup, migrate-from-supabase, set-code, give, play-stats, pull-snapshot …)
+tools/        cloud-dev.mjs (built game + real API on a throwaway database) · memory-db.mjs
+test/         server.test.js
 ```
+
+## The 3D world
+- `App.jsx` owns one canvas. Screens call `world.show('street' | 'front' | 'room')` and listen on `world.on`.
+- 1 unit = 1 tile = 16 old pixels. Saved placements stay in the old pixels (`{itemId,x,y,rot}`), so old rooms load.
+- Everything static is merged boxes on the shared `MAT` materials; use `dispose()` from kit.js to free a group.
+- Sign text is only sharp at 27px; `words()` takes care of it.
+- A panel that is solid from edge to edge makes Chrome stop drawing the canvas behind it. Keep the stepped corners.
+- `world.fixedLight = true; world.light(0 | 1 | 2)` shows day, dusk or night (`window.__world` in dev, or with
+  localStorage `shophouse-row/debug`).
 
 ## Items model (`src/pixel/items.js`)
 - Sprites = arrays of strings, each char → `ICON_PALETTE`/`ITEM_PALETTE` colour.
@@ -42,20 +56,21 @@ supabase/schema.sql · scripts/ (seed, set-code, give-treats, gen-icons, make-in
 - Placing a decoration **consumes** it from the bag; pick-up / Clear returns it.
 
 ## World
-14 players, 14 shop types (incl. Toy & Car). `STREET_ORDER` is fixed (Claire H. & Chloe
-**centered**); the Street sorts by it so positions are static in local *and* cloud.
+15 players, 15 shop types. `STREET_ORDER` is fixed (Claire H. & Chloe
+**in the middle**); the Street sorts by it so positions are static in local *and* cloud.
 Each shop has a unique creatable shelf (books/vinyls/candies/cars/…). Tea house = bubble tea.
 
 ## Deploy & data
 - GitHub **clairehjx/shophouse-row** (public) → Vercel project **shophouse-row**
   (auto-deploys on push). Live: **https://shophouse-row.vercel.app**.
-- Cloud env (Vercel + `.env.local`): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`.
-  (`vercel env pull` masks values — don't trust it; the bundle is the truth.)
-- Supabase setup: run `supabase/schema.sql` (grants service_role), then
-  `node --env-file=.env.local scripts/seed-supabase.mjs` (idempotent: only adds new players).
+- Cloud env (Vercel + `.env.local`): `DATABASE_URL`, `JWT_SECRET`. See `.env.example`.
+- New database: `npm run db:setup` (schema + anyone missing; safe to repeat).
+- Moving from Supabase: `npm run db:migrate` (`-- --dry-run` first). It only reads Supabase and only fills an empty
+  Neon database. Supabase stays as the backup.
+- Trades and gifts are SQL functions in `db/schema.sql`, so they happen completely or not at all.
 - Codes: **bcrypt**, default = player id. Change: `scripts/set-code.mjs <id> <code>`.
-- Admin tasks via service-role scripts (no in-game admin UI).
-- Realtime = 60s `last_seen_at` heartbeat for presence (true Supabase Realtime = TODO).
+- Admin tasks via scripts with `DATABASE_URL` (no in-game admin UI).
+- Presence = 60s `last_seen_at` heartbeat; the street and the badges check again every 30s.
 - **Test changes against real data BEFORE deploying** (avoids PWA-cache surprises):
   `node --env-file=.env.local scripts/pull-snapshot.mjs` writes
   `src/data/snapshot.local.json` (git-ignored, real data in localStore shapes); then
@@ -72,5 +87,5 @@ Each shop has a unique creatable shelf (books/vinyls/candies/cars/…). Tea hous
 - Invite cards: `scripts/make-invite.py "<Name>" "puppy" "<shopcode>"` → Gemini image
   model **Nano Banana 2** (`gemini-3-pro-image-preview`, falls back), `GEMINI_API_KEY` from env.
   `puppy` = the **website gate** code (website/gate.js, base64). Shop code = the player's id.
-- Build/verify here: `npm run build`; headless smoke = a tiny Node script that polyfills
+- Check: `npm test` (server, on an in-memory Postgres), `npm run build`, `npm run dev:cloud` (code = player id); headless smoke = a tiny Node script that polyfills
   `localStorage` and imports `src/data/api.js` (PROD off → localStore).

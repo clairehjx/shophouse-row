@@ -1,59 +1,37 @@
-# 🏪 Shophouse Row
+# Shophouse Row
 
-A cozy pixel-art game where each friend owns a shophouse on a shared street — decorate
-your shop, visit friends, trade items, and leave notes. Built local-first (runs 100% in
-the browser, no accounts needed) so it's playable while we build it.
+A cozy game where each friend owns a shophouse on a shared street. Pixel art in a small 3D world: walk the street,
+decorate your shop, visit friends, trade, give gifts and leave notes. Installable on a phone.
 
 ## Run it
 
 ```bash
 npm install
-npm run dev
+npm run dev         # in the browser only, with made-up data and a "Play as…" switcher
+npm run dev:cloud   # the built game with the real server code, on a throwaway database
+npm test            # the server's rules
 ```
 
-Open the printed URL (usually http://localhost:5173). See `DEV-NOTES.md` for the local
-login codes and the **Play as…** dev tool.
+With `dev:cloud`, open http://localhost:4173. Every secret code is the player's id, for example `chloe`.
 
-## What works now (Phases 0–3)
+## What's in it
 
-- 🎒 **Bag** — every character has a personal inventory of items they own.
-- 💌 **Sticky notes** — leave a short note (≤100 chars) in a friend's shop; read & reply
-  from your Notes inbox. Unread count shows on the header badge.
-- 🔄 **Trading** — from a friend's shop, offer an item from your bag for one of theirs.
-  They accept/decline under Trades; on accept the items swap automatically. Logbook keeps
-  the history. Pending-offer count shows on the header badge.
-
-### Earlier phases
-
-- 🚶 **Walk the street** — move your avatar with ← → (or the on-screen ◀ ▶ buttons);
-  the camera follows. Press ▲ / Space / Enter to go into the shop you're standing in
-  front of. Unclaimed houses show a cosy "Opening soon" shutter; a few neighbours are
-  already open so the street feels alive.
-- 🔐 **Login** — name + secret code, session persists across reloads.
-- 🧑‍🎨 **Avatar Creator** — pick a **unique** shop type, skin, hair (style + colour),
-  outfit + **outfit colour**, accessory (Bow / Hat / None) + **accessory colour**, with a
-  live preview.
-- 🏠 **My Shop** — walk into your own shop to edit the **facade** (sign text, awning colour,
-  window display item) and decorate the **interior** (tap-to-place items on a grid). Changes
-  show on the street.
-
-- 📲 **Installable (PWA)** — "Add to Home Screen", offline app shell, app icon. Works
-  from a production build: `npm run build && npm run preview` (or once deployed to Vercel).
-  Regenerate icons with `node scripts/gen-icons.mjs`.
-
-## Coming next
-
-- Phase 5: Supabase + realtime multiplayer (swaps `src/data/localStore.js` for cloud)
+- **Street**: arrow keys, WASD, the on-screen pad, or tap where you want to go. Walk into a door to go in. Friends who
+  are online stand outside their shops. The light follows the time of day where you are.
+- **Your shop**: two floors. Drag furniture, turn it, put it back in your bag. Pick the sign, awning, walls, roof and
+  window. Put goods on the shelf. Draw your own floor tiles.
+- **Friends' shops**: look at the shelves, and talk at the counter to leave a note, offer a trade or give a gift.
 
 ## How it's built
 
+React for the panels, three.js for the world, Vercel functions and Neon Postgres for the shared data.
+
 | Thing | Where |
 |---|---|
-| Pixel engine (`drawSprite`) | `src/pixel/engine.js` |
-| Avatars (procedural) | `src/pixel/avatar.js` |
-| Shophouses + shop types | `src/pixel/shophouse.js`, `src/pixel/icons.js` |
-| **Data layer (swap point)** | `src/data/api.js` → `src/data/localStore.js` |
+| 3D world: light, camera, street, rooms, figures | `src/world/` |
+| Pixel art, items, shop types | `src/pixel/` |
+| Data layer (local or cloud) | `src/data/api.js` |
 | Screens | `src/screens/` |
+| Server and database | `api/`, `db/schema.sql` |
 
-The whole UI talks only to `src/data/api.js`. Phase 5 reimplements that one seam against
-Supabase + serverless functions without touching any screen.
+The screens only talk to `src/data/api.js`. Setup for the shared version is in `CLAUDE.md` and `.env.example`.

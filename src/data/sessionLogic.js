@@ -1,7 +1,7 @@
 // Pure play-session accounting, shared by the server (api/_lib.js) and the local
 // store so both behave identically — and so the rule is unit-testable with a
 // controlled clock. All timestamps here are epoch milliseconds; each storage layer
-// converts to/from ISO (Supabase) or keeps ms (localStorage) at its own edge.
+// converts to/from ISO (Postgres) or keeps ms (localStorage) at its own edge.
 
 export const SESSION_GAP_MS = 10 * 60 * 1000; // online gap (>10 min) that starts a new session
 

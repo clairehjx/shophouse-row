@@ -1,12 +1,8 @@
-// The ONE data interface the whole UI imports. It forwards to a backend chosen at
-// build time: the local-first store by default, or the Supabase-backed cloud store
-// when VITE_SUPABASE_URL is set. No screen code changes between the two.
+// The ONE data interface the whole UI imports. Production builds get the cloud store, `npm run dev` gets the local one.
 import * as localStore from './localStore.js';
 import * as cloudStore from './cloudStore.js';
 
-// Production builds (Vercel) use the Supabase-backed cloud store; `npm run dev` uses
-// the local-first store. The client only calls relative /api/* endpoints, so it needs
-// no Supabase env var — just Vite's built-in PROD flag (guarded for plain Node tooling).
+// Vite's own PROD flag decides, never an env var (guarded so plain Node can import this too).
 const store = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.PROD) ? cloudStore : localStore;
 
 export const api = {

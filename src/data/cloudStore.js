@@ -1,6 +1,5 @@
-// Cloud data layer — same interface as localStore.js, but backed by the Vercel
-// serverless functions (/api/login, /api/rpc) + Supabase. Selected by src/data/api.js
-// when VITE_SUPABASE_URL is set at build time. Presence uses a last_seen_at heartbeat.
+// Cloud data layer: the same functions as localStore.js, but through /api/login and /api/rpc (Neon behind them).
+// Production builds use this one (see api.js).
 const TOKEN_KEY = 'shophouse-row/token';
 const ME_KEY = 'shophouse-row/me';
 
@@ -14,6 +13,7 @@ async function rpc(action, params) {
     body: JSON.stringify({ action, params }),
   });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && token) { logout(); window.dispatchEvent(new Event('shophouse:expired')); }
   if (!r.ok) throw new Error(j.error || `rpc ${action} failed`);
   return j.result;
 }
@@ -38,7 +38,7 @@ if (token) startHeartbeat();
 function cacheMe(p) { me = p; localStorage.setItem(ME_KEY, JSON.stringify(p)); return p; }
 
 // ---- auth ----
-export async function ensureSeeded() { /* cloud is seeded via scripts/seed-supabase.mjs */ }
+export async function ensureSeeded() { /* npm run db:setup does this */ }
 export async function nameExists() { return true; } // /api/login validates the name
 export async function login(name, code) {
   const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, code }) });

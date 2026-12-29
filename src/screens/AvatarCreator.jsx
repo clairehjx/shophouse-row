@@ -16,7 +16,7 @@ const HAIR_LABELS = {
 function Section({ title, children }) {
   return (
     <div className="mb-4">
-      <h3 className="pixel-text text-xs text-inksoft mb-2">{title}</h3>
+      <h3 className="label">{title}</h3>
       <div className="flex flex-wrap gap-2">{children}</div>
     </div>
   );
@@ -26,10 +26,10 @@ function Swatch({ color, active, onClick }) {
   return (
     <button
       onClick={onClick}
-      className={`w-8 h-8 rounded-full border-[3px] transition ${active ? 'border-ink scale-110' : 'border-paper'} shadow`}
-      style={{ background: color }}
+      className="swatch"
+      style={{ '--c': color }}
       aria-pressed={active}
-    />
+    ><i /></button>
   );
 }
 
@@ -37,9 +37,7 @@ function Chip({ active, onClick, children }) {
   return (
     <button
       onClick={onClick}
-      className={`px-3 py-1.5 rounded-full text-sm font-semibold border-2 transition ${
-        active ? 'bg-peach border-[#d98a4f] text-paper' : 'bg-cream border-parch text-inksoft hover:bg-paper'
-      }`}
+      className="btn"
       aria-pressed={active}
     >
       {children}
@@ -79,42 +77,36 @@ export default function AvatarCreator({ player, onDone, editMode = false }) {
   }
 
   return (
-    <div className="min-h-full p-4 md:p-8">
-      <div className="max-w-4xl mx-auto">
-        <h1 className="pixel-text text-lg text-ink text-center mb-1">
-          {editMode ? 'Edit your look' : `Welcome, ${player.name}!`}
-        </h1>
-        <p className="text-center text-inksoft text-sm mb-6">
-          {editMode ? 'Tweak your character.' : 'Pick your shop and build your character.'}
-        </p>
+    <div>
+      <div>
+        {!editMode && <p className="mb-4">Pick your shop and build your character.</p>}
 
-        <div className="grid md:grid-cols-[260px_1fr] gap-6">
+        <div className="grid gap-5">
           {/* Live preview */}
-          <div className="panel p-5 flex flex-col items-center md:sticky md:top-4 self-start">
-            <div className="bg-skyhi rounded-2xl p-4 border-[3px] border-parch">
+          <div className="card flex flex-wrap items-center gap-5">
+            <div className="bg-skyhi nib p-4 ">
               <Avatar data={a} scale={7} className="bob" />
             </div>
             {!editMode && (
-              <div className="mt-4 text-center">
-                <div className="text-3xl">{chosenShop?.emoji}</div>
-                <div className="pixel-text text-xs text-ink mt-1">{chosenShop?.name}</div>
-                <div className="text-xs text-inksoft">{chosenShop?.sells}</div>
+              <div className="">
+                                <div className="pixel-text text-sm text-ink mt-1">{chosenShop?.name}</div>
+                <div className="text-sm text-inksoft">{chosenShop?.sells}</div>
               </div>
             )}
             <div className="flex gap-2 mt-4">
-              <button onClick={() => setA(randomAvatar((Date.now() % 1000) / 1000))} className="cozy-btn-ghost text-xs">
-                🎲 Surprise
+              <button onClick={() => setA(randomAvatar((Date.now() % 1000) / 1000))} className="btn text-sm">
+                Surprise me
               </button>
-              <button onClick={save} disabled={busy} className="cozy-btn-primary text-xs">
+              <button onClick={save} disabled={busy} className="btn btn-main text-sm">
                 {busy ? '…' : 'Looks good!'}
               </button>
             </div>
           </div>
 
           {/* Pickers */}
-          <div className="panel p-5">
+          <div>
             {!editMode && (
-              <Section title="Shop type (each one is unique!)">
+              <Section title="Shop (only one of each)">
                 {SHOP_TYPES.map((s) => {
                   const isTaken = taken.has(s.key);
                   return (
@@ -123,16 +115,9 @@ export default function AvatarCreator({ player, onDone, editMode = false }) {
                       onClick={() => !isTaken && setShopType(s.key)}
                       disabled={isTaken}
                       title={isTaken ? `${s.name} — already taken` : `${s.name} — ${s.sells}`}
-                      className={`relative w-12 h-12 rounded-xl text-2xl border-[3px] transition ${
-                        shopType === s.key
-                          ? 'border-peach bg-paper scale-105'
-                          : isTaken
-                            ? 'border-parch bg-parch/40 opacity-40 cursor-not-allowed'
-                            : 'border-parch bg-cream hover:bg-paper'
-                      }`}
+                      className="btn btn-small" aria-pressed={shopType === s.key}
                     >
-                      {s.emoji}
-                      {isTaken && <span className="absolute -top-1 -right-1 text-[9px]">🔒</span>}
+                      {s.name}
                     </button>
                   );
                 })}

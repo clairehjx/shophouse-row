@@ -3,33 +3,12 @@ export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
-      // "Cozy Pastel" palette — soft + earthy, per the art direction.
+      // The colours of Bubble Tea Rush: warm paper, teal and red
       colors: {
-        sky:    '#bfe3f0',
-        skyhi:  '#dcf1f7',
-        cream:  '#fbf3e0',
-        paper:  '#fff8ea',
-        parch:  '#f3e7c9',
-        sun:    '#f6c875',
-        peach:  '#f4a96b',
-        rose:   '#e89aa5',
-        mint:   '#9ed6b0',
-        sage:   '#8fc7a0',
-        lilac:  '#c7b6e8',
-        brick:  '#c97b63',
-        wood:   '#a9764f',
-        woodhi: '#c79468',
-        ink:    '#4a3a2e',
-        inksoft:'#6f5a47',
+        ink: '#3a2430', inksoft: '#6e5648', paper: '#fdf1d8', cream: '#f7e6c4', parch: '#e6cda0', field: '#f3dcb0',
+        peach: '#bf3f27', teal: '#245f59', butter: '#ffd98a', rose: '#a32a14', sage: '#17603a', sun: '#8a5a10', skyhi: '#cfe3d8', sky: '#a8cfc4', wood: '#a9764f',
       },
-      fontFamily: {
-        pixel: ['Silkscreen', 'monospace'],
-        body:  ['Nunito', 'system-ui', 'sans-serif'],
-      },
-      boxShadow: {
-        cozy: '0 6px 0 rgba(74,58,46,0.15)',
-        panel: '0 4px 0 #d9c9a3, 0 10px 22px rgba(74,58,46,0.18)',
-      },
+      fontFamily: { pixel: ['"Jersey 15"', '"M PLUS Rounded 1c"', 'sans-serif'], body: ['"M PLUS Rounded 1c"', 'ui-rounded', 'system-ui', 'sans-serif'] },
     },
   },
   plugins: [],

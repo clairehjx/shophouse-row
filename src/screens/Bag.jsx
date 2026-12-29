@@ -6,7 +6,7 @@ import api from '../data/api.js';
 
 // Your personal bag — items you own and can trade. Edible items (food & drink) can
 // be consumed: click one and it's eaten/sipped (removed from your bag).
-export default function Bag({ player, onBack, backLabel = '← Street', toast, onChanged }) {
+export default function Bag({ player, toast, onChanged }) {
   const [inv, setInv] = useState(null);
   const [eating, setEating] = useState(null); // { itemId, verb } while the animation plays
   const [confirmId, setConfirmId] = useState(null); // item awaiting "really remove?" confirm
@@ -47,44 +47,39 @@ export default function Bag({ player, onBack, backLabel = '← Street', toast, o
   }
 
   return (
-    <div className="min-h-full p-4 md:p-6">
-      <div className="max-w-3xl mx-auto">
-        <div className="flex items-center gap-3 mb-4">
-          <button onClick={onBack} className="cozy-btn-ghost text-xs">{backLabel}</button>
-          <h1 className="pixel-text text-base text-ink">🎒 {player.name}'s bag</h1>
-        </div>
-
-        <div className="panel p-5">
+    <div>
+      <div>
+        <div className="">
           {!inv ? (
             <p className="pixel-text text-inksoft text-sm">Opening your bag…</p>
           ) : inv.length === 0 ? (
             <p className="text-inksoft text-sm">Your bag is empty.</p>
           ) : (
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {inv.map(({ itemId, qty }) => {
                 const verb = edibleVerb(itemId);
                 return (
-                  <div key={itemId} className="flex flex-col items-center bg-cream border-2 border-parch rounded-xl p-2">
+                  <div key={itemId} className="flex flex-col items-center bg-cream nib p-2">
                     <ItemSprite id={itemId} scale={3} />
-                    <span className="text-[11px] text-inksoft mt-1 text-center leading-tight">{resolveItem(itemId)?.name}</span>
-                    <span className="pixel-text text-[10px] text-ink">×{qty}</span>
+                    <span className="text-[13px] text-inksoft mt-1 text-center leading-tight">{resolveItem(itemId)?.name}</span>
+                    <span className="pixel-text text-[13px] text-ink">×{qty}</span>
                     <div className="flex gap-1 mt-1">
                       {verb && (
                         <button onClick={() => consume(itemId)}
-                          className="text-[10px] rounded-full px-2 py-0.5 bg-peach text-paper border-2 border-[#d98a4f] hover:brightness-105">
-                          {verb === 'Sipped' ? '🧋 Sip' : '😋 Eat'}
+                          className="text-[13px] nib px-3 min-h-[44px] font-bold bg-teal text-white">
+                          {verb === 'Sipped' ? 'Sip' : 'Eat'}
                         </button>
                       )}
                       {confirmId === itemId ? (
                         <>
                           <button onClick={() => remove(itemId)}
-                            className="text-[10px] rounded-full px-2 py-0.5 bg-rose text-paper border-2 border-rose">Remove</button>
+                            className="text-[13px] nib px-3 min-h-[44px] font-bold bg-rose text-white">Remove</button>
                           <button onClick={() => setConfirmId(null)}
-                            className="text-[10px] rounded-full px-2 py-0.5 bg-cream text-inksoft border-2 border-parch">No</button>
+                            className="text-[13px] nib px-3 min-h-[44px] font-bold bg-cream text-inksoft">No</button>
                         </>
                       ) : (
                         <button onClick={() => setConfirmId(itemId)} title="Remove from bag"
-                          className="text-[10px] rounded-full px-2 py-0.5 bg-sky/40 text-inksoft border-2 border-parch hover:bg-sky">🗑️</button>
+                          className="text-[13px] nib px-3 min-h-[44px] font-bold bg-field text-inksoft hover:bg-parch">Remove</button>
                       )}
                     </div>
                   </div>
@@ -92,13 +87,13 @@ export default function Bag({ player, onBack, backLabel = '← Street', toast, o
               })}
             </div>
           )}
-          <p className="text-xs text-inksoft mt-4">Tap <strong>Eat</strong>/<strong>Sip</strong> to enjoy food & drinks. Visit a friend's shop to trade. 🔄</p>
+          <p className="text-sm text-inksoft mt-4">Tap <strong>Eat</strong>/<strong>Sip</strong> to enjoy food & drinks. Visit a friend's shop to trade.</p>
         </div>
       </div>
       {undo && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 panel px-4 py-2 text-sm text-ink shadow-panel flex items-center gap-3">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 panel px-4 py-2 text-sm text-ink flex items-center gap-3">
           <span>Removed {undo.name}.</span>
-          <button onClick={undoRemove} className="cozy-btn-primary text-xs">Undo</button>
+          <button onClick={undoRemove} className="btn btn-main text-sm">Undo</button>
         </div>
       )}
       {eating && <ConsumeAnimation avatar={player.avatar} itemId={eating.itemId} verb={eating.verb} />}
