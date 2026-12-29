@@ -2,12 +2,14 @@
 // Put DATABASE_URL in .env.local (Vercel → shophouse-row → Storage → the Neon database → .env.local).
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
+import { Client as NeonClient } from '@neondatabase/serverless';
 
 export const SCHEMA = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
 
 export async function connect(url = process.env.DATABASE_URL) {
   if (!url) { console.error('Put DATABASE_URL in .env.local first (see .env.example).'); process.exit(1); }
-  const client = new pg.Client({ connectionString: url });
+  // Neon goes over a web socket, which also works on networks that block the database port. Other Postgres connects directly.
+  const client = /\.neon\.tech(?=[:/])/.test(url) ? new NeonClient(url) : new pg.Client({ connectionString: url });
   await client.connect();
   return client;
 }
