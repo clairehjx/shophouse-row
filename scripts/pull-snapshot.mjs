@@ -1,4 +1,4 @@
-// Pull a snapshot of the LIVE Supabase database into a local file so `npm run dev`
+// Pull a snapshot of the LIVE database into a local file so `npm run dev`
 // runs the local code against the real current data — verify changes before deploying
 // (no PWA-cache fighting). The snapshot is written in localStore's native shapes.
 //
@@ -11,31 +11,17 @@
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { createClient } from '@supabase/supabase-js';
+import { connect } from './_pg.mjs';
 
-const url = (process.env.SUPABASE_URL || '').trim().replace(/^(https:\/\/[^/]+).*$/i, '$1');
-const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-if (!url || !key) { console.error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.local'); process.exit(1); }
-const db = createClient(url, key, { auth: { persistSession: false } });
-console.log('Pulling snapshot from', url);
-
+const db = await connect();
 const ms = (x) => (x ? new Date(x).getTime() : 0);
-const all = async (table) => {
-  const { data, error } = await db.from(table).select('*');
-  if (error) { console.error(`Failed reading ${table}:`, error.message); process.exit(1); }
-  return data || [];
-};
-
-const [players, shops, inventory, creations, messages, trades] = await Promise.all(
-  ['players', 'shops', 'inventory', 'creations', 'messages', 'trades'].map(all),
-);
-// Tolerant: these tables may not exist until their migration is run.
-const annRes = await db.from('announcements').select('*');
-const announcements = (annRes.data || []).map((a) => ({ id: a.id, body: a.body, by: a.by_player, createdAt: ms(a.created_at) }));
-if (annRes.error) console.log('  (announcements table not found yet — skipping; run schema.sql to enable News)');
-const sesRes = await db.from('sessions').select('*');
-const sessions = (sesRes.data || []).map((s) => ({ id: s.id, playerId: s.player_id, startedAt: ms(s.started_at), lastPingAt: ms(s.last_ping_at), lastActiveAt: ms(s.last_active_at), activeSeconds: s.active_seconds || 0 }));
-if (sesRes.error) console.log('  (sessions table not found yet — skipping; run schema.sql to enable play stats)');
+const all = async (table) => (await db.query(`select * from ${table}`)).rows;
+const data = {};
+for (const t of ['players', 'shops', 'inventory', 'creations', 'messages', 'trades', 'announcements', 'sessions']) data[t] = await all(t);
+await db.end();
+const { players, shops, inventory, creations, messages, trades } = data;
+const announcements = data.announcements.map((a) => ({ id: a.id, body: a.body, by: a.by_player, createdAt: ms(a.created_at) }));
+const sessions = data.sessions.map((s) => ({ id: s.id, playerId: s.player_id, startedAt: ms(s.started_at), lastPingAt: ms(s.last_ping_at), lastActiveAt: ms(s.last_active_at), activeSeconds: s.active_seconds || 0 }));
 
 const snap = {
   pulledAt: Date.now(),
@@ -47,7 +33,7 @@ const snap = {
   shops: Object.fromEntries(shops.map((s) => [s.owner_id, {
     ownerId: s.owner_id, signText: s.sign_text, awningColor: s.awning_color, wallColor: s.wall_color,
     roofColor: s.roof_color, facadeItem: s.facade_item, greeting: s.greeting,
-    interior: s.interior || [], interior2: s.interior2 || [],
+    interior: s.interior || [], interior2: s.interior2 || [], interiorTheme: s.interior_theme || null,
   }])),
   inventory: inventory.reduce((acc, r) => {
     (acc[r.player_id] ||= []).push({ itemId: r.item_id, qty: r.qty });

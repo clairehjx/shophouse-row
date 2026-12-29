@@ -1,16 +1,10 @@
-// Shared server helpers for the Vercel serverless functions (Phase 5 cloud backend).
-// DORMANT until the Supabase env vars are set — see PHASE5.md. Files prefixed with
-// "_" are not treated as routes by Vercel.
-import { createClient } from '@supabase/supabase-js';
+// Everything the game can ask the server to do. Files starting with "_" are not routes on Vercel.
 import jwt from 'jsonwebtoken';
 import { planBeat } from '../src/data/sessionLogic.js';
+import { resolveItem } from '../src/pixel/items.js';
 
 const ONLINE_WINDOW = 5 * 60 * 1000;
 
-export function sb() {
-  const url = (process.env.SUPABASE_URL || '').trim().replace(/^(https:\/\/[^/]+).*$/i, '$1');
-  return createClient(url, (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim(), { auth: { persistSession: false } });
-}
 export function signToken(playerId) {
   return jwt.sign({ sub: playerId }, process.env.JWT_SECRET, { expiresIn: '60d' });
 }
@@ -26,196 +20,194 @@ export async function readJson(req) {
   for await (const c of req) raw += c;
   try { return JSON.parse(raw || '{}'); } catch { return {}; }
 }
+// What went wrong goes to the log; the browser only gets a plain sentence.
+export function sendError(res, e) {
+  if (!e.status) console.error(e);
+  return res.status(e.status || 500).json({ ok: false, error: e.status ? e.message : 'Something went wrong on the street. Try again in a moment.' });
+}
 
 const nid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const ms = (x) => (x ? new Date(x).getTime() : 0);
+const json = (x) => JSON.stringify(x ?? null); // sent as text and cast, so arrays never turn into Postgres arrays
+
 export const mapPlayer = (p) => ({
   id: p.id, name: p.name, shopType: p.shop_type, isAdmin: p.is_admin,
   setupComplete: p.setup_complete, avatar: p.avatar,
-  online: p.last_seen_at ? (Date.now() - new Date(p.last_seen_at).getTime() < ONLINE_WINDOW) : false,
+  online: Date.now() - ms(p.last_seen_at) < ONLINE_WINDOW,
 });
-const mapShop = (s) => s && ({
+const mapShop = (s) => (s ? {
   ownerId: s.owner_id, signText: s.sign_text, awningColor: s.awning_color, wallColor: s.wall_color,
   roofColor: s.roof_color, facadeItem: s.facade_item, greeting: s.greeting,
   interior: s.interior || [], interior2: s.interior2 || [], interiorTheme: s.interior_theme || null,
-});
+} : null);
+const mapMessage = (m) => ({ id: m.id, from: m.from_player, to: m.to_player, body: m.body, read: m.read, createdAt: ms(m.created_at) });
+const mapTrade = (t) => ({ id: t.id, from: t.from_player, to: t.to_player, offeredItemId: t.offered_item_id, requestedItemId: t.requested_item_id, status: t.status, createdAt: ms(t.created_at) });
 
-async function invAdd(db, playerId, itemId, qty) {
-  const { data } = await db.from('inventory').select('qty').eq('player_id', playerId).eq('item_id', itemId).maybeSingle();
-  if (data) await db.from('inventory').update({ qty: data.qty + qty }).eq('player_id', playerId).eq('item_id', itemId);
-  else await db.from('inventory').insert({ player_id: playerId, item_id: itemId, qty });
-}
-async function invRemove(db, playerId, itemId, all) {
-  const { data } = await db.from('inventory').select('qty').eq('player_id', playerId).eq('item_id', itemId).maybeSingle();
-  if (!data) return false;
-  if (all || data.qty <= 1) await db.from('inventory').delete().eq('player_id', playerId).eq('item_id', itemId);
-  else await db.from('inventory').update({ qty: data.qty - 1 }).eq('player_id', playerId).eq('item_id', itemId);
-  return true;
-}
-const COL = { signText: 'sign_text', awningColor: 'awning_color', wallColor: 'wall_color', roofColor: 'roof_color', facadeItem: 'facade_item', greeting: 'greeting', interior: 'interior', interior2: 'interior2', interiorTheme: 'interior_theme' };
-
-async function isAdmin(db, me) {
-  const { data } = await db.from('players').select('is_admin').eq('id', me).maybeSingle();
-  return !!data?.is_admin;
-}
-
-// Log/extend a play session off the existing heartbeat (and on login). `prevSeen` is
-// the player's last_seen_at BEFORE this beat. Safe if the sessions table is missing
-// (Supabase returns errors, not throws) — it simply no-ops until the migration runs.
-export async function touchSession(db, playerId, prevSeen, active) {
-  const nowMs = Date.now();
-  const prevMs = prevSeen ? new Date(prevSeen).getTime() : 0;
-  const { data: s } = await db.from('sessions').select('id,last_ping_at,active_seconds')
-    .eq('player_id', playerId).order('last_ping_at', { ascending: false }).limit(1).maybeSingle();
-  const last = s ? { id: s.id, lastPingAt: new Date(s.last_ping_at).getTime(), activeSeconds: s.active_seconds } : null;
-  const plan = planBeat(last, prevMs, nowMs, active);
+// Log or extend a play session. `prevSeen` is last_seen_at from BEFORE this beat.
+export async function touchSession(sql, playerId, prevSeen, active) {
+  const [s] = await sql`select id, last_ping_at, active_seconds from sessions where player_id = ${playerId} order by last_ping_at desc limit 1`;
+  const last = s ? { id: s.id, lastPingAt: ms(s.last_ping_at), activeSeconds: s.active_seconds } : null;
+  const plan = planBeat(last, ms(prevSeen), Date.now(), active);
+  const iso = (x) => (x ? new Date(x).toISOString() : null);
   if (plan.kind === 'extend') {
-    const patch = { last_ping_at: new Date(plan.patch.lastPingAt).toISOString() };
-    if ('activeSeconds' in plan.patch) {
-      patch.active_seconds = plan.patch.activeSeconds;
-      patch.last_active_at = new Date(plan.patch.lastActiveAt).toISOString();
-    }
-    return db.from('sessions').update(patch).eq('id', plan.sessionId);
+    const p = plan.patch;
+    await sql`update sessions set last_ping_at = ${iso(p.lastPingAt)}::timestamptz,
+      active_seconds = coalesce(${p.activeSeconds ?? null}::int, active_seconds),
+      last_active_at = coalesce(${iso(p.lastActiveAt)}::timestamptz, last_active_at) where id = ${plan.sessionId}`;
+    return;
   }
   const r = plan.row;
-  return db.from('sessions').insert({
-    id: nid('s'), player_id: playerId,
-    started_at: new Date(r.startedAt).toISOString(), last_ping_at: new Date(r.lastPingAt).toISOString(),
-    last_active_at: r.lastActiveAt ? new Date(r.lastActiveAt).toISOString() : null, active_seconds: r.activeSeconds,
-  });
+  await sql`insert into sessions (id, player_id, started_at, last_ping_at, last_active_at, active_seconds)
+    values (${nid('s')}, ${playerId}, ${iso(r.startedAt)}::timestamptz, ${iso(r.lastPingAt)}::timestamptz, ${iso(r.lastActiveAt)}::timestamptz, ${r.activeSeconds}::int)`;
 }
 
-// Each handler: (db, params, me) → result. `me` is the authenticated player id.
+const forbidden = { error: 'forbidden' };
+
+// Each handler: (sql, params, me) → result. `me` is the signed-in player's id.
 export const handlers = {
-  async ping(db, { active } = {}, me) {
-    const { data: p } = await db.from('players').select('last_seen_at').eq('id', me).maybeSingle();
-    try { await touchSession(db, me, p?.last_seen_at, !!active); } catch { /* sessions table optional */ }
-    await db.from('players').update({ last_seen_at: new Date().toISOString() }).eq('id', me);
+  async ping(sql, { active }, me) {
+    const [p] = await sql`select last_seen_at from players where id = ${me}`;
+    await touchSession(sql, me, p?.last_seen_at, !!active);
+    await sql`update players set last_seen_at = now() where id = ${me}`;
     return { ok: true };
   },
-  async listPlayers(db) { const { data } = await db.from('players').select('*'); return (data || []).map(mapPlayer); },
-  async getPlayer(db, { id }) { const { data } = await db.from('players').select('*').eq('id', id).maybeSingle(); return data ? mapPlayer(data) : null; },
-  async completeSetup(db, { avatar, shopType }, me) { const patch = { setup_complete: true }; if (avatar) patch.avatar = avatar; if (shopType) patch.shop_type = shopType; await db.from('players').update(patch).eq('id', me); return handlers.getPlayer(db, { id: me }); },
-  async saveAvatar(db, { avatar }, me) { await db.from('players').update({ avatar }).eq('id', me); return handlers.getPlayer(db, { id: me }); },
-
-  async getShop(db, { ownerId }) { const { data } = await db.from('shops').select('*').eq('owner_id', ownerId).maybeSingle(); return mapShop(data); },
-  async listShops(db) { const { data } = await db.from('shops').select('*'); return (data || []).map(mapShop); },
-  async saveShop(db, { ownerId, patch }, me) {
-    if (ownerId !== me) return { error: 'forbidden' };
-    const col = { updated_at: new Date().toISOString() };
-    for (const k in patch) if (COL[k]) col[COL[k]] = patch[k];
-    await db.from('shops').update(col).eq('owner_id', ownerId);
-    return handlers.getShop(db, { ownerId });
+  async listPlayers(sql) { return (await sql`select * from players`).map(mapPlayer); },
+  async getPlayer(sql, { id }) { const [p] = await sql`select * from players where id = ${id}`; return p ? mapPlayer(p) : null; },
+  async completeSetup(sql, { avatar, shopType }, me) {
+    await sql`update players set setup_complete = true, avatar = coalesce(${avatar ? json(avatar) : null}::text::jsonb, avatar),
+      shop_type = coalesce(${shopType || null}::text, shop_type) where id = ${me}`;
+    return handlers.getPlayer(sql, { id: me });
+  },
+  async saveAvatar(sql, { avatar }, me) {
+    await sql`update players set avatar = ${json(avatar)}::text::jsonb where id = ${me}`;
+    return handlers.getPlayer(sql, { id: me });
   },
 
-  async getInventory(db, { ownerId }) { const { data } = await db.from('inventory').select('item_id,qty').eq('player_id', ownerId); return (data || []).map((r) => ({ itemId: r.item_id, qty: r.qty })); },
-  async addInventoryItem(db, { ownerId, itemId, qty = 1 }, me) { if (ownerId !== me) return { error: 'forbidden' }; await invAdd(db, ownerId, itemId, qty); return handlers.getInventory(db, { ownerId }); },
-  async removeInventoryItem(db, { ownerId, itemId, all = true }, me) { if (ownerId !== me) return { error: 'forbidden' }; await invRemove(db, ownerId, itemId, all); return handlers.getInventory(db, { ownerId }); },
+  async getShop(sql, { ownerId }) { const [s] = await sql`select * from shops where owner_id = ${ownerId}`; return mapShop(s); },
+  async listShops(sql) { return (await sql`select * from shops`).map(mapShop); },
+  async saveShop(sql, { ownerId, patch: p = {} }, me) {
+    if (ownerId !== me) return forbidden;
+    const has = (k) => Object.hasOwn(p, k);
+    const text = (k, max) => (p[k] == null ? null : String(p[k]).slice(0, max));
+    const room = (k) => json(Array.isArray(p[k]) ? p[k].slice(0, 400) : []);
+    await sql`update shops set updated_at = now(),
+      sign_text = case when ${has('signText')}::boolean then ${text('signText', 24)}::text else sign_text end,
+      awning_color = case when ${has('awningColor')}::boolean then ${text('awningColor', 9)}::text else awning_color end,
+      wall_color = case when ${has('wallColor')}::boolean then ${text('wallColor', 9)}::text else wall_color end,
+      roof_color = case when ${has('roofColor')}::boolean then ${text('roofColor', 9)}::text else roof_color end,
+      facade_item = case when ${has('facadeItem')}::boolean then ${text('facadeItem', 80)}::text else facade_item end,
+      greeting = case when ${has('greeting')}::boolean then ${text('greeting', 120)}::text else greeting end,
+      interior_theme = case when ${has('interiorTheme')}::boolean then ${text('interiorTheme', 24)}::text else interior_theme end,
+      interior = case when ${has('interior')}::boolean then ${room('interior')}::text::jsonb else interior end,
+      interior2 = case when ${has('interior2')}::boolean then ${room('interior2')}::text::jsonb else interior2 end
+      where owner_id = ${ownerId}`;
+    return handlers.getShop(sql, { ownerId });
+  },
 
-  async getCreations(db) { const { data } = await db.from('creations').select('*'); return (data || []).map((c) => ({ id: c.id, name: c.name, sprite: c.sprite, by: c.by_player })); },
-  async addCreation(db, { name, sprite }, me) { const id = nid('cr'); await db.from('creations').insert({ id, name: String(name || 'Creation').slice(0, 24), sprite, by_player: me }); await invAdd(db, me, `creation:${id}`, 1); return { id }; },
+  async getInventory(sql, { ownerId }) {
+    return (await sql`select item_id, qty from inventory where player_id = ${ownerId} and qty > 0 order by item_id`).map((r) => ({ itemId: r.item_id, qty: r.qty }));
+  },
+  async addInventoryItem(sql, { ownerId, itemId, qty = 1 }, me) {
+    if (ownerId !== me) return forbidden;
+    const n = Math.max(1, Math.min(99, Math.floor(Number(qty)) || 1));
+    await sql`select bag_add(${me}::text, ${String(itemId).slice(0, 80)}::text, ${n}::int)`;
+    return handlers.getInventory(sql, { ownerId });
+  },
+  async removeInventoryItem(sql, { ownerId, itemId, all = true }, me) {
+    if (ownerId !== me) return forbidden;
+    await sql`select bag_take(${me}::text, ${itemId}::text, ${!!all}::boolean)`;
+    return handlers.getInventory(sql, { ownerId });
+  },
 
-  async sendMessage(db, { toId, body }, me) { await db.from('messages').insert({ id: nid('m'), from_player: me, to_player: toId, body: String(body).slice(0, 100), read: false, created_at: new Date().toISOString() }); return { ok: true }; },
-  async listInbox(db, _p, me) { const { data } = await db.from('messages').select('*').eq('to_player', me).order('created_at', { ascending: false }); return (data || []).map((m) => ({ id: m.id, from: m.from_player, to: m.to_player, body: m.body, read: m.read, createdAt: new Date(m.created_at).getTime() })); },
-  async markInboxRead(db, _p, me) { await db.from('messages').update({ read: true }).eq('to_player', me).eq('read', false); return { ok: true }; },
-  async markThreadRead(db, { withId }, me) { await db.from('messages').update({ read: true }).eq('to_player', me).eq('from_player', withId).eq('read', false); return { ok: true }; },
-  // Unsend: only the sender can delete their own message (hard delete for everyone).
-  async deleteMessage(db, { messageId }, me) {
-    const { data: m } = await db.from('messages').select('from_player').eq('id', messageId).maybeSingle();
-    if (!m || m.from_player !== me) return { ok: false, error: 'forbidden' };
-    await db.from('messages').delete().eq('id', messageId);
+  async getCreations(sql) { return (await sql`select * from creations`).map((c) => ({ id: c.id, name: c.name, sprite: c.sprite, by: c.by_player })); },
+  async addCreation(sql, { name, sprite }, me) {
+    const id = nid('cr');
+    const rows = Array.isArray(sprite) ? sprite.slice(0, 24).map((r) => String(r).slice(0, 24)) : [];
+    await sql`insert into creations (id, name, sprite, by_player) values (${id}, ${String(name || 'Creation').slice(0, 24)}, ${json(rows)}::text::jsonb, ${me})`;
+    await sql`select bag_add(${me}::text, ${`creation:${id}`}::text, 1)`;
+    return { id };
+  },
+
+  async sendMessage(sql, { toId, body }, me) {
+    await sql`insert into messages (id, from_player, to_player, body) values (${nid('m')}, ${me}, ${toId}, ${String(body).slice(0, 100)})`;
     return { ok: true };
   },
-  async listThreads(db, _p, me) {
-    const { data } = await db.from('messages').select('*').or(`from_player.eq.${me},to_player.eq.${me}`);
+  async listInbox(sql, _p, me) { return (await sql`select * from messages where to_player = ${me} order by created_at desc`).map(mapMessage); },
+  async markInboxRead(sql, _p, me) { await sql`update messages set read = true where to_player = ${me} and not read`; return { ok: true }; },
+  async markThreadRead(sql, { withId }, me) {
+    return (await sql`update messages set read = true where to_player = ${me} and from_player = ${withId} and not read returning id`).length > 0;
+  },
+  // Unsend: only the sender can delete their own note, and it goes for both of them.
+  async deleteMessage(sql, { messageId }, me) {
+    const gone = await sql`delete from messages where id = ${messageId} and from_player = ${me} returning id`;
+    return gone.length ? { ok: true } : { ok: false, error: 'forbidden' };
+  },
+  async listThreads(sql, _p, me) {
     const map = new Map();
-    for (const m of (data || [])) {
-      const other = m.from_player === me ? m.to_player : m.from_player;
+    for (const m of await sql`select * from messages where from_player = ${me} or to_player = ${me} order by created_at`) {
+      const mine = m.from_player === me, other = mine ? m.to_player : m.from_player;
       if (!map.has(other)) map.set(other, []);
-      map.get(other).push({ id: m.id, from: m.from_player, to: m.to_player, body: m.body, read: m.read, createdAt: new Date(m.created_at).getTime(), mine: m.from_player === me });
+      map.get(other).push({ ...mapMessage(m), mine });
     }
-    const threads = [];
-    for (const [withId, msgs] of map) {
-      msgs.sort((a, b) => a.createdAt - b.createdAt);
-      threads.push({ withId, messages: msgs, unread: msgs.filter((x) => !x.mine && !x.read).length, lastAt: msgs[msgs.length - 1].createdAt });
-    }
-    return threads.sort((a, b) => b.lastAt - a.lastAt);
+    return [...map].map(([withId, messages]) => ({
+      withId, messages, unread: messages.filter((x) => !x.mine && !x.read).length, lastAt: messages.at(-1).createdAt,
+    })).sort((a, b) => b.lastAt - a.lastAt);
   },
 
-  async proposeTrade(db, { toId, offeredItemId, requestedItemId }, me) {
-    const fi = await db.from('inventory').select('qty').eq('player_id', me).eq('item_id', offeredItemId).maybeSingle();
-    if (!fi.data || fi.data.qty < 1) return { ok: false, error: "You don't have that item." };
-    const ti = await db.from('inventory').select('qty').eq('player_id', toId).eq('item_id', requestedItemId).maybeSingle();
-    if (!ti.data || ti.data.qty < 1) return { ok: false, error: "They don't have that item." };
-    await db.from('trades').insert({ id: nid('t'), from_player: me, to_player: toId, offered_item_id: offeredItemId, requested_item_id: requestedItemId, status: 'pending', created_at: new Date().toISOString() });
+  async proposeTrade(sql, { toId, offeredItemId, requestedItemId }, me) {
+    const has = async (who, item) => (await sql`select 1 from inventory where player_id = ${who} and item_id = ${item} and qty > 0`).length > 0;
+    if (!await has(me, offeredItemId)) return { ok: false, error: "You don't have that item." };
+    if (!await has(toId, requestedItemId)) return { ok: false, error: "They don't have that item." };
+    await sql`insert into trades (id, from_player, to_player, offered_item_id, requested_item_id) values (${nid('t')}, ${me}, ${toId}, ${offeredItemId}, ${requestedItemId})`;
     return { ok: true };
   },
-  async listTrades(db, _p, me) {
-    const { data } = await db.from('trades').select('*').or(`from_player.eq.${me},to_player.eq.${me}`);
-    const all = (data || []).map((t) => ({ id: t.id, from: t.from_player, to: t.to_player, offeredItemId: t.offered_item_id, requestedItemId: t.requested_item_id, status: t.status, createdAt: new Date(t.created_at).getTime() }));
-    const byNew = (a, b) => b.createdAt - a.createdAt;
+  async listTrades(sql, _p, me) {
+    const all = (await sql`select * from trades where from_player = ${me} or to_player = ${me} order by created_at desc`).map(mapTrade);
     return {
-      incoming: all.filter((t) => t.to === me && t.status === 'pending').sort(byNew),
-      outgoing: all.filter((t) => t.from === me && t.status === 'pending').sort(byNew),
-      history: all.filter((t) => t.status !== 'pending').sort(byNew),
+      incoming: all.filter((t) => t.to === me && t.status === 'pending'),
+      outgoing: all.filter((t) => t.from === me && t.status === 'pending'),
+      history: all.filter((t) => t.status !== 'pending'),
     };
   },
-  // Retract: only the proposer can cancel their own still-pending offer. No items are
-  // escrowed (they move on accept), so this is a safe status flip → lands in history.
-  async retractTrade(db, { tradeId }, me) {
-    const { data: t } = await db.from('trades').select('from_player,status').eq('id', tradeId).maybeSingle();
-    if (!t || t.from_player !== me || t.status !== 'pending') return { ok: false, error: 'Trade not found.' };
-    await db.from('trades').update({ status: 'retracted' }).eq('id', tradeId);
-    return { ok: true };
+  // Nothing is held while an offer waits (items move when it's accepted), so this only changes the status.
+  async retractTrade(sql, { tradeId }, me) {
+    const done = await sql`update trades set status = 'retracted' where id = ${tradeId} and from_player = ${me} and status = 'pending' returning id`;
+    return done.length ? { ok: true } : { ok: false, error: 'Trade not found.' };
   },
-  async respondTrade(db, { tradeId, accept }, me) {
-    const { data: t } = await db.from('trades').select('*').eq('id', tradeId).maybeSingle();
-    if (!t || t.to_player !== me || t.status !== 'pending') return { ok: false, error: 'Trade not found.' };
-    if (!accept) { await db.from('trades').update({ status: 'declined' }).eq('id', tradeId); return { ok: true }; }
-    if (!await invRemove(db, t.from_player, t.offered_item_id, false)) { await db.from('trades').update({ status: 'declined' }).eq('id', tradeId); return { ok: false, error: 'The offer is no longer available.' }; }
-    if (!await invRemove(db, t.to_player, t.requested_item_id, false)) { await invAdd(db, t.from_player, t.offered_item_id, 1); await db.from('trades').update({ status: 'declined' }).eq('id', tradeId); return { ok: false, error: 'You no longer have that item.' }; }
-    await invAdd(db, t.to_player, t.offered_item_id, 1);
-    await invAdd(db, t.from_player, t.requested_item_id, 1);
-    await db.from('trades').update({ status: 'accepted' }).eq('id', tradeId);
-    return { ok: true };
+  async respondTrade(sql, { tradeId, accept }, me) {
+    if (!accept) {
+      const done = await sql`update trades set status = 'declined' where id = ${tradeId} and to_player = ${me} and status = 'pending' returning id`;
+      return done.length ? { ok: true } : { ok: false, error: 'Trade not found.' };
+    }
+    const [{ how }] = await sql`select accept_trade(${tradeId}::text, ${me}::text) as how`;
+    if (how === 'ok') return { ok: true };
+    return { ok: false, error: { offer_gone: 'The offer is no longer available.', yours_gone: 'You no longer have that item.' }[how] || 'Trade not found.' };
   },
-  async giftItem(db, { toId, itemId }, me) {
-    if (!await invRemove(db, me, itemId, false)) return { ok: false, error: "You don't have that item." };
-    await invAdd(db, toId, itemId, 1);
-    let name = itemId;
-    if (typeof itemId === 'string' && itemId.startsWith('creation:')) { const c = await db.from('creations').select('name').eq('id', itemId.slice(9)).maybeSingle(); name = c.data?.name || 'a gift'; }
-    await db.from('messages').insert({ id: nid('m'), from_player: me, to_player: toId, body: `🎁 I sent you ${name}!`, read: false, created_at: new Date().toISOString() });
-    return { ok: true };
+  async giftItem(sql, { toId, itemId }, me) {
+    let name = resolveItem(itemId)?.name || 'a gift';
+    if (String(itemId).startsWith('creation:')) name = (await sql`select name from creations where id = ${itemId.slice(9)}`)[0]?.name || 'a gift';
+    const [{ ok }] = await sql`select give_gift(${me}::text, ${toId}::text, ${itemId}::text, ${nid('m')}::text, ${`🎁 I sent you ${name}!`}::text) as ok`;
+    return ok ? { ok: true } : { ok: false, error: "You don't have that item." };
   },
-  async getCounts(db, _p, me) {
-    const { count: unread } = await db.from('messages').select('*', { count: 'exact', head: true }).eq('to_player', me).eq('read', false);
-    const { count: pendingTrades } = await db.from('trades').select('*', { count: 'exact', head: true }).eq('to_player', me).eq('status', 'pending');
-    // News count is fully isolated: it can never affect the Notes/Trades badges,
-    // even if the announcements table/column isn't migrated yet.
-    let news = 0;
-    try {
-      const { data: meRow } = await db.from('players').select('news_seen_at').eq('id', me).maybeSingle();
-      const since = meRow?.news_seen_at || '1970-01-01T00:00:00Z';
-      const { count } = await db.from('announcements').select('*', { count: 'exact', head: true }).gt('created_at', since);
-      news = count || 0;
-    } catch { news = 0; }
-    return { unread: unread || 0, pendingTrades: pendingTrades || 0, news };
+  async getCounts(sql, _p, me) {
+    const [c] = await sql`select
+      (select count(*) from messages where to_player = ${me} and not read)::int as unread,
+      (select count(*) from trades where to_player = ${me} and status = 'pending')::int as trades,
+      (select count(*) from announcements where created_at > coalesce((select news_seen_at from players where id = ${me}), 'epoch'))::int as news`;
+    return { unread: c.unread, pendingTrades: c.trades, news: c.news };
   },
 
-  // Admin broadcast announcements (News tab).
-  async listAnnouncements(db) {
-    const { data } = await db.from('announcements').select('*').order('created_at', { ascending: false });
-    return (data || []).map((a) => ({ id: a.id, body: a.body, by: a.by_player, createdAt: new Date(a.created_at).getTime() }));
+  // News: the admin posts, everybody reads.
+  async listAnnouncements(sql) {
+    return (await sql`select * from announcements order by created_at desc`).map((a) => ({ id: a.id, body: a.body, by: a.by_player, createdAt: ms(a.created_at) }));
   },
-  async postAnnouncement(db, { body }, me) {
-    if (!await isAdmin(db, me)) return { ok: false, error: 'Only the admin can post announcements.' };
+  async postAnnouncement(sql, { body }, me) {
+    const [p] = await sql`select is_admin from players where id = ${me}`;
+    if (!p?.is_admin) return { ok: false, error: 'Only the admin can post announcements.' };
     const text = String(body || '').trim().slice(0, 280);
     if (!text) return { ok: false, error: 'Write something first.' };
-    const { error } = await db.from('announcements').insert({ id: nid('a'), body: text, by_player: me, created_at: new Date().toISOString() });
-    if (error) return { ok: false, error: 'News isn’t set up on the server yet.' };
+    await sql`insert into announcements (id, body, by_player) values (${nid('a')}, ${text}, ${me})`;
     return { ok: true };
   },
-  async markNewsRead(db, _p, me) {
-    await db.from('players').update({ news_seen_at: new Date().toISOString() }).eq('id', me);
-    return { ok: true };
-  },
+  async markNewsRead(sql, _p, me) { await sql`update players set news_seen_at = now() where id = ${me}`; return { ok: true }; },
 };

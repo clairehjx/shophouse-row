@@ -1,20 +1,16 @@
-// Set/reset a player's secret code (bcrypt-hashed).
+// Set a player's secret code (kept only as a bcrypt hash).
 //   node --env-file=.env.local scripts/set-code.mjs <playerId> <newCode>
-// e.g. node --env-file=.env.local scripts/set-code.mjs chloe sunflower42
-import { createClient } from '@supabase/supabase-js';
 import bcrypt from 'bcryptjs';
+import { connect } from './_pg.mjs';
 
-const [, , playerId, code] = process.argv;
-if (!playerId || !code) { console.error('Usage: node --env-file=.env.local scripts/set-code.mjs <playerId> <newCode>'); process.exit(1); }
-
-const url = (process.env.SUPABASE_URL || '').trim().replace(/^(https:\/\/[^/]+).*$/i, '$1');
-const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-if (!url || !key) { console.error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.local'); process.exit(1); }
-const db = createClient(url, key, { auth: { persistSession: false } });
-
-const { data: player } = await db.from('players').select('id,name').eq('id', playerId).maybeSingle();
-if (!player) { console.error(`No player with id "${playerId}". (ids: claireh, chloe, jean, yiran, yifei, iris, grace, jeanette, clairey, vera, keira, laura, sharmaine)`); process.exit(1); }
-
-const { error } = await db.from('secret_codes').upsert({ player_id: playerId, code_hash: bcrypt.hashSync(code, 10) }, { onConflict: 'player_id' });
-if (error) { console.error('Failed:', error.message); process.exit(1); }
-console.log(`✅ Set secret code for ${player.name} (${playerId}).`);
+const [, , id, code] = process.argv;
+if (!id || !code) { console.error('Usage: node --env-file=.env.local scripts/set-code.mjs <playerId> <newCode>'); process.exit(1); }
+const db = await connect();
+try {
+  const { rows } = await db.query('select id, name from players order by id');
+  const p = rows.find((r) => r.id === id);
+  if (!p) { console.error(`No player "${id}". There is: ${rows.map((r) => r.id).join(', ')}`); process.exitCode = 1; } else {
+    await db.query('insert into secret_codes (player_id, code_hash) values ($1, $2) on conflict (player_id) do update set code_hash = excluded.code_hash', [id, bcrypt.hashSync(code, 10)]);
+    console.log(`New secret code set for ${p.name}.`);
+  }
+} finally { await db.end(); }

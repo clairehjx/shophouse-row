@@ -1,9 +1,7 @@
--- Shophouse Row — Supabase (Postgres) schema for Phase 5 (cloud multiplayer).
--- Mirrors the local-first data model in src/data/localStore.js so the data layer
--- can be swapped behind src/data/api.js without changing any screen.
---
--- Run this in the Supabase SQL editor after creating the project.
--- The static item *catalogue* stays in code (src/pixel/items.js); only player data lives here.
+-- Shophouse Row: the database (Neon Postgres).
+-- Safe to run again: everything is "if not exists" or "or replace".
+-- Run it with `npm run db:setup` (new street) or `npm run db:migrate` (moves the old one over).
+-- The item catalogue stays in code (src/pixel/items.js); only player data lives here.
 
 create table if not exists players (
   id              text primary key,                 -- e.g. 'claireh'
@@ -61,7 +59,7 @@ create table if not exists trades (
   to_player         text not null references players(id) on delete cascade,
   offered_item_id   text not null,
   requested_item_id text not null,
-  status            text not null default 'pending', -- pending | accepted | declined
+  status            text not null default 'pending', -- pending | accepted | declined | retracted
   created_at        timestamptz not null default now()
 );
 
@@ -103,23 +101,54 @@ create index if not exists idx_messages_to on messages(to_player, read);
 create index if not exists idx_announcements_created on announcements(created_at desc);
 create index if not exists idx_sessions_player on sessions(player_id, last_ping_at desc);
 
--- Row Level Security: all writes go through Vercel serverless functions using the
--- service-role key (which bypasses RLS). Enable RLS and add NO public policies so the
--- anon key can't read/write directly. (Realtime presence uses Supabase Realtime channels.)
-alter table players       enable row level security;
-alter table secret_codes  enable row level security;
-alter table shops         enable row level security;
-alter table inventory     enable row level security;
-alter table creations     enable row level security;
-alter table trades        enable row level security;
-alter table messages      enable row level security;
-alter table announcements enable row level security;
-alter table sessions      enable row level security;
+create index if not exists idx_trades_from on trades(from_player);
+create index if not exists idx_messages_from on messages(from_player);
 
--- The serverless functions use the service_role key (bypasses RLS). On new projects
--- with the new API keys, that role may lack table grants, so grant them explicitly.
-grant usage on schema public to service_role;
-grant all privileges on all tables in schema public to service_role;
-grant all privileges on all sequences in schema public to service_role;
-alter default privileges in schema public grant all on tables to service_role;
-alter default privileges in schema public grant all on sequences to service_role;
+-- Bags. Each of these is one step in the database, so two taps at once can't copy or lose an item.
+create or replace function bag_add(who text, item text, n integer) returns void language sql as $$
+  insert into inventory (player_id, item_id, qty) values (who, item, n)
+  on conflict (player_id, item_id) do update set qty = inventory.qty + excluded.qty;
+$$;
+
+-- Takes one, or the whole stack. False if there was nothing to take.
+create or replace function bag_take(who text, item text, whole boolean) returns boolean language plpgsql as $$
+declare had integer;
+begin
+  select qty into had from inventory where player_id = who and item_id = item for update;
+  if had is null then return false; end if;
+  if whole or had <= 1 then delete from inventory where player_id = who and item_id = item;
+  else update inventory set qty = qty - 1 where player_id = who and item_id = item; end if;
+  return had >= 1;
+end $$;
+
+-- Accept a trade: 'ok', 'missing' (no such open offer), 'offer_gone' or 'yours_gone'.
+create or replace function accept_trade(trade text, me text) returns text language plpgsql as $$
+declare t trades%rowtype; theirs integer; mine integer;
+begin
+  select * into t from trades where id = trade and to_player = me and status = 'pending' for update;
+  if not found then return 'missing'; end if;
+  -- Lock both bags in a fixed order, so two trades crossing each other can't get stuck
+  perform 1 from inventory where (player_id, item_id) in ((t.from_player, t.offered_item_id), (t.to_player, t.requested_item_id))
+    order by player_id, item_id for update;
+  select qty into theirs from inventory where player_id = t.from_player and item_id = t.offered_item_id;
+  select qty into mine from inventory where player_id = t.to_player and item_id = t.requested_item_id;
+  if coalesce(theirs, 0) < 1 or coalesce(mine, 0) < 1 then
+    update trades set status = 'declined' where id = trade;
+    return case when coalesce(theirs, 0) < 1 then 'offer_gone' else 'yours_gone' end;
+  end if;
+  perform bag_take(t.from_player, t.offered_item_id, false);
+  perform bag_take(t.to_player, t.requested_item_id, false);
+  perform bag_add(t.to_player, t.offered_item_id, 1);
+  perform bag_add(t.from_player, t.requested_item_id, 1);
+  update trades set status = 'accepted' where id = trade;
+  return 'ok';
+end $$;
+
+-- Give one item away, with the note that tells them. False if you don't have it.
+create or replace function give_gift(me text, friend text, item text, note_id text, note text) returns boolean language plpgsql as $$
+begin
+  if not bag_take(me, item, false) then return false; end if;
+  perform bag_add(friend, item, 1);
+  insert into messages (id, from_player, to_player, body) values (note_id, me, friend, note);
+  return true;
+end $$;
