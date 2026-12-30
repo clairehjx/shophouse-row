@@ -20,6 +20,8 @@ With `dev:cloud`, open http://localhost:4173. Every secret code is the player's 
   are online stand outside their shops. The light follows the time of day where you are.
 - **Your shop**: two floors. Drag furniture, turn it, put it back in your bag. Pick the sign, awning, walls, roof and
   window. Put goods on the shelf. Draw your own floor tiles.
+- **Coming back**: a parcel a day at your door, a taster from a friend's shelf, an album to fill, a visitor book with stamps,
+  news that writes itself, and a street project everyone builds together.
 - **Friends' shops**: look at the shelves, and talk at the counter to leave a note, offer a trade or give a gift.
 
 ## How it's built

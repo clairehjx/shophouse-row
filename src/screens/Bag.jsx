@@ -3,10 +3,11 @@ import ItemSprite from '../components/ItemSprite.jsx';
 import ConsumeAnimation from '../components/ConsumeAnimation.jsx';
 import { resolveItem, edibleVerb } from '../pixel/items.js';
 import api from '../data/api.js';
+import Album from './Album.jsx';
 
 // Your personal bag — items you own and can trade. Edible items (food & drink) can
 // be consumed: click one and it's eaten/sipped (removed from your bag).
-export default function Bag({ player, toast, onChanged }) {
+function Things({ player, onChanged }) {
   const [inv, setInv] = useState(null);
   const [eating, setEating] = useState(null); // { itemId, verb } while the animation plays
   const [confirmId, setConfirmId] = useState(null); // item awaiting "really remove?" confirm
@@ -97,6 +98,17 @@ export default function Bag({ player, toast, onChanged }) {
         </div>
       )}
       {eating && <ConsumeAnimation avatar={player.avatar} itemId={eating.itemId} verb={eating.verb} />}
+    </div>
+  );
+}
+
+export default function Bag({ today, onParcel, ...rest }) {
+  const [tab, setTab] = useState('things');
+  return (
+    <div>
+      {today?.parcels > 0 && <div className="card mb-4 flex flex-wrap items-center gap-3"><b className="mr-auto">{today.parcels === 1 ? 'A parcel is waiting' : `${today.parcels} parcels are waiting`} at your door.</b><button type="button" className="btn btn-main" onClick={onParcel}>Open</button></div>}
+      <div className="flex gap-1.5 mb-5">{[['things', 'Things'], ['album', 'Album']].map(([id, label]) => <button key={id} type="button" className="btn" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
+      {tab === 'things' ? <Things {...rest} /> : <Album {...rest} />}
     </div>
   );
 }

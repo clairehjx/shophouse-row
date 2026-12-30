@@ -113,6 +113,16 @@ function stop() {
   if (ctx && ctx.state === 'running') ctx.suspend();
 }
 
+// Small sounds. Silent when the music is off.
+const SOUNDS = {
+  pop: [[F.E4, 0], [F.A4, 0.05]], bell: [[F.E5, 0], [F.C5, 0.12]], stamp: [[F.C4, 0]],
+  parcel: [[F.C5, 0], [F.E5, 0.09], [F.G5, 0.18]], grow: [[F.C5, 0], [F.E5, 0.12], [F.G5, 0.24], [F.A5, 0.36]],
+};
+export function sfx(name) {
+  if (!enabled || ctx?.state !== 'running') return;
+  for (const [f, wait] of SOUNDS[name] || []) voice('triangle', f, ctx.currentTime + wait, 0.4, 0.7, leadBus, 0.005);
+}
+
 export const music = {
   get enabled() { return enabled; },
   get playing() { return playing; },

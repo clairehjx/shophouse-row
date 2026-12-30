@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import Avatar from '../components/Avatar.jsx';
+import ItemSprite from '../components/ItemSprite.jsx';
 import api from '../data/api.js';
 import { timeAgo } from '../util.js';
 
 // Notes grouped by friend, shown as a conversation. Pick a friend to see the full
 // back-and-forth history and reply at the bottom.
-export default function Inbox({ player, toast, onChanged }) {
+function Letters({ player, toast, onChanged }) {
   const [threads, setThreads] = useState([]);
   const [people, setPeople] = useState({});
   const [openWith, setOpenWith] = useState(null);
@@ -28,8 +29,8 @@ export default function Inbox({ player, toast, onChanged }) {
     setTimeout(() => endRef.current?.scrollIntoView({ block: 'end' }), 50);
   }
 
-  async function send() {
-    const body = text.trim();
+  async function send(quick) {
+    const body = (typeof quick === 'string' ? quick : text).trim();
     if (!body || !openWith) return;
     await api.sendMessage(player.id, openWith, body);
     setText('');
@@ -112,6 +113,7 @@ export default function Inbox({ player, toast, onChanged }) {
               ))}
               <div ref={endRef} />
             </div>
+            {!current.messages.at(-1).mine && current.messages.at(-1).body.startsWith('🎁') && <button type="button" className="btn btn-main mt-3" onClick={() => send('Thank you for the gift! 💛')}>Say thank you</button>}
             <div className="flex gap-2 mt-3 sticky bottom-0 bg-paper py-2">
               <input
                 value={text} maxLength={100}
@@ -120,11 +122,50 @@ export default function Inbox({ player, toast, onChanged }) {
                 placeholder={`Write ${friend?.name || 'them'} a note…`}
                 className="field flex-1"
               />
-              <button onClick={send} className="btn btn-main text-sm">Send</button>
+              <button onClick={() => send()} className="btn btn-main text-sm">Send</button>
             </div>
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// Friends who came by since you last looked, then everybody before that. Only you see your book.
+function Visitors({ player, onChanged }) {
+  const [book, setBook] = useState(null), [people, setPeople] = useState({});
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const [visits, players] = await Promise.all([api.listVisits(player.id), api.listPlayers()]); if (!alive) return;
+      setPeople(Object.fromEntries(players.map((p) => [p.id, p]))); setBook(visits);
+      if (visits.some((v) => v.fresh)) { await api.markVisitsRead(player.id); onChanged?.(); }
+    })();
+    return () => { alive = false; };
+  }, [player.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!book) return null;
+  if (!book.length) return <p className="card">Friends who drop in are written down here, with a stamp if they leave one.</p>;
+  const fresh = new Set(book.filter((v) => v.fresh).map((v) => v.from)).size;
+  return (
+    <div className="grid gap-2">
+      {fresh > 0 && <p className="heading mb-1">{fresh === 1 ? 'A friend' : `${fresh} friends`} dropped by since you last looked</p>}
+      {book.map((v) => (
+        <div key={v.from + v.at} className="card flex items-center gap-3">
+          <Avatar data={people[v.from]?.avatar} scale={1.5} />
+          <div className="mr-auto"><b>{people[v.from]?.name || 'Somebody'}</b><small className="block">{timeAgo(v.at)}</small></div>
+          {v.stamp && <ItemSprite id={v.stamp} scale={3} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function Inbox({ today, ...rest }) {
+  const [tab, setTab] = useState(today?.visitors > 0 ? 'visitors' : 'notes');
+  return (
+    <div>
+      <div className="flex gap-1.5 mb-5">{[['notes', 'Notes'], ['visitors', 'Visitor book']].map(([id, label]) => <button key={id} type="button" className="btn" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}{id === 'visitors' && today?.visitors > 0 && <span className="badge">{today.visitors}</span>}</button>)}</div>
+      {tab === 'notes' ? <Letters {...rest} /> : <Visitors {...rest} />}
     </div>
   );
 }

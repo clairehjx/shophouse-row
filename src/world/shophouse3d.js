@@ -4,6 +4,8 @@ import { shade, SHOP_TYPE_MAP } from '../pixel/shophouse.js';
 import { resolveItem, SHOP_SIGNATURE_SPRITE, ITEM_PALETTE } from '../pixel/items.js';
 import { MAT, builder, plate, words, voxels, clumps, ball, random, GREEN, PINK } from './kit.js';
 
+import { tradeProps } from './models/street-life.js';
+
 export const HOUSE_W = 4.1, DOOR_X = -1.12;
 const CREAM = '#fbe9c8', WOOD = '#8a5633', DARK = '#4f3428', FLOORS = [['#e8d3b0', '#7fa8a0'], ['#f0dcc0', '#c98a72'], ['#e9dcc4', '#8a9bb8']];
 
@@ -46,7 +48,8 @@ export function shophouse(player, shop, index) {
     b.box(2.05, 1.72, 0.12, DARK, 0.72, 0.36, z).box(1.85, 1.45, 0.06, '#fff', 0.72, 0.52, z + 0.05, 'window').box(2.2, 0.1, 0.42, WOOD, 0.72, 0.4, z + 0.2);
     for (const x of [-0.92, 0.92]) b.box(0.08, 1.5, 0.12, DARK, 0.72 + x, 0.5, z + 0.12);
     b.box(0.2, 0.28, 0.2, '#fff', -0.36, 1.62, z + 0.18, 'lamp').box(0.26, 0.06, 0.26, DARK, -0.36, 1.9, z + 0.18);
-    b.box(0.42, 0.32, 0.42, shade(awning, -0.25), 1.62, 0, 0.42).box(0.42, 0.32, 0.42, shade(awning, -0.25), -1.86, 0, 0.5);
+    b.box(0.42, 0.32, 0.42, shade(awning, -0.25), 1.72, 0, 0.42).box(0.42, 0.32, 0.42, shade(awning, -0.25), -1.86, 0, 0.5);
+    tradeProps(b, player.shopType);
   } else {
     // Not open yet: shutters down and a boarded window
     b.box(1.1, 2.16, 0.12, DARK, door, 0.1, z); for (let k = 0; k < 11; k++) b.box(0.94, 0.14, 0.08, '#b9a98a', door, 0.16 + k * 0.18, z + 0.06);
@@ -62,7 +65,7 @@ export function shophouse(player, shop, index) {
     const item = resolveItem(shop?.facadeItem), art = item?.sprite || SHOP_SIGNATURE_SPRITE[player.shopType];
     if (art) { const v = voxels(art, item?.palette || ITEM_PALETTE, 0.095, 3); v.material = MAT.lit; v.position.set(0.72, 0.5, z + 0.24); v.rotation.y = -0.18; g.add(v); }
     const rand = random(index * 77 + 5);
-    g.add(clumps([...ball(rand, 1.62, 0.44, 0.42, 0.15, 16), ...ball(rand, -1.86, 0.44, 0.5, 0.15, 16)], index % 2 ? GREEN : [...GREEN, ...PINK], 0.55));
+    g.add(clumps([...ball(rand, 1.72, 0.44, 0.42, 0.15, 16), ...ball(rand, -1.86, 0.44, 0.5, 0.15, 16)], index % 2 ? GREEN : [...GREEN, ...PINK], 0.55));
   }
   return g;
 }

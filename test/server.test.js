@@ -4,9 +4,11 @@ import { memoryDb } from '../tools/memory-db.mjs';
 import { handlers as H } from '../api/_lib.js';
 import { loginWith } from '../api/login.js';
 import { rpcWith } from '../api/rpc.js';
+import { readFileSync } from 'node:fs';
+import { albumKey, streetProgress, PROJECT_TOTAL } from '../src/data/daily.js';
 
 process.env.JWT_SECRET = 'test';
-const { sql } = await memoryDb();
+const { sql, pg } = await memoryDb();
 const qty = async (who, item) => (await H.getInventory(sql, { ownerId: who })).find((i) => i.itemId === item)?.qty || 0;
 async function call(handler, body, token) {
   const out = {};
@@ -102,4 +104,82 @@ test('creations, looks and play sessions', async () => {
   await H.ping(sql, { active: true }, 'jean');
   assert.equal((await sql`select * from sessions where player_id = ${'jean'}`).length, 1);
   assert.equal((await H.getPlayer(sql, { id: 'jean' })).online, true);
+});
+
+// --- Reasons to come back ---
+const daysAgo = (n) => sql`update players set parcel_day = street_day() - ${n}::int, sample_day = null where id = ${'yifei'}`;
+
+test('parcels turn up once a day, three wait, and nothing is lost by staying away', async () => {
+  assert.equal((await H.getToday(sql, {}, 'yifei')).parcels, 3);
+  assert.equal((await H.getToday(sql, {}, 'yifei')).parcels, 3);
+  const opened = await Promise.all([1, 2, 3, 4].map(() => H.openParcel(sql, {}, 'yifei')));
+  const got = opened.filter((o) => o.ok);
+  assert.equal(got.length, 3);
+  assert.equal(new Set(got.map((g) => g.itemId)).size, 3);
+  assert.ok(got.every((g) => g.fresh));
+  for (const g of got) assert.equal(await qty('yifei', g.itemId), 1);
+  assert.equal((await H.getToday(sql, {}, 'yifei')).parcels, 0);
+  await daysAgo(1);
+  const both = await Promise.all([1, 2].map(() => H.getToday(sql, {}, 'yifei')));
+  assert.deepEqual(both.map((b) => b.parcels), [1, 1]);
+  await daysAgo(40);
+  assert.equal((await H.getToday(sql, {}, 'yifei')).parcels, 3);
+});
+
+test('one taster a day, from a friend, and their shelf keeps it', async () => {
+  const shelf = await H.getInventory(sql, { ownerId: 'keira' });
+  assert.equal((await H.takeSample(sql, { ownerId: 'yifei' }, 'yifei')).ok, false);
+  const all = await Promise.all([1, 2].map(() => H.takeSample(sql, { ownerId: 'keira' }, 'yifei')));
+  assert.equal(all.filter((r) => r.ok).length, 1);
+  assert.match(all.find((r) => r.ok).itemId, /^globe:/);
+  assert.deepEqual(await H.getInventory(sql, { ownerId: 'keira' }), shelf);
+  assert.ok((await H.getAlbum(sql, {}, 'yifei')).includes('shop:globe'));
+});
+
+test('the visitor book is one line per friend per day, and only yours to read', async () => {
+  await H.visitShop(sql, { ownerId: 'vera' }, 'vera');
+  await H.visitShop(sql, { ownerId: 'vera' }, 'iris');
+  await H.visitShop(sql, { ownerId: 'vera', stamp: 'star' }, 'iris');
+  await H.visitShop(sql, { ownerId: 'vera', stamp: '<b>' }, 'iris');
+  assert.equal((await H.getToday(sql, {}, 'vera')).visitors, 1);
+  const book = await H.listVisits(sql, { ownerId: 'grace' }, 'vera');
+  assert.deepEqual(book.map((v) => [v.from, v.stamp, v.fresh]), [['iris', 'star', true]]);
+  await H.markVisitsRead(sql, {}, 'vera');
+  assert.equal((await H.getToday(sql, {}, 'vera')).visitors, 0);
+  assert.deepEqual(await H.listVisits(sql, {}, 'iris'), []);
+});
+
+test('news writes itself, once a day for each kind, and only when something changed', async () => {
+  const mine = async () => (await H.listHappenings(sql)).filter((h) => h.by === 'laura').map((h) => h.kind).sort();
+  const shop = await H.getShop(sql, { ownerId: 'laura' });
+  await H.saveShop(sql, { ownerId: 'laura', patch: { signText: shop.signText, awningColor: shop.awningColor } }, 'laura');
+  await H.saveShop(sql, { ownerId: 'laura', patch: { interior2: [{ itemId: 'bed', x: 20, y: 20, rot: 0 }] } }, 'laura');
+  assert.deepEqual(await mine(), []); // upstairs is private
+  for (const c of ['#111111', '#222222']) await H.saveShop(sql, { ownerId: 'laura', patch: { awningColor: c } }, 'laura');
+  await H.addCreation(sql, { name: 'Tile', sprite: ['ab'] }, 'laura');
+  assert.deepEqual(await mine(), ['paint', 'tile']);
+  assert.equal((await H.saveShop(sql, { ownerId: 'laura', patch: { upstairsOpen: true } }, 'laura')).upstairsOpen, true);
+});
+
+test('the street project grows with gifts, three a day each', async () => {
+  await H.addInventoryItem(sql, { ownerId: 'caleb', itemId: 'mug', qty: 5 }, 'caleb');
+  assert.equal((await H.giveToStreet(sql, { itemId: 'nothing' }, 'caleb')).ok, false);
+  const all = await Promise.all([1, 2, 3, 4, 5].map(() => H.giveToStreet(sql, { itemId: 'mug' }, 'caleb')));
+  assert.equal(all.filter((r) => r.ok).length, 3);
+  assert.equal(await qty('caleb', 'mug'), 2);
+  await H.addInventoryItem(sql, { ownerId: 'grace', itemId: 'jar' }, 'grace');
+  assert.equal((await H.giveToStreet(sql, { itemId: 'jar' }, 'grace')).grew, 'lanterns');
+  assert.deepEqual(await H.getStreet(sql, {}, 'caleb'), { total: 4, left: 0, helpers: ['Caleb', 'Grace'] });
+  assert.ok((await H.listHappenings(sql)).some((h) => h.kind === 'street:lanterns:1'));
+  assert.deepEqual(streetProgress(PROJECT_TOTAL).stages, { lanterns: 3, flowers: 3, fountain: 3 });
+  assert.equal(streetProgress(PROJECT_TOTAL).current, null);
+});
+
+test('the album starts with what people already had, and running the setup again is safe', async () => {
+  await sql`insert into inventory values (${'sharmaine'}, ${'sofa'}, 1) on conflict do nothing`;
+  await sql`update shops set interior = ${'[{"itemId":"lamp","x":20,"y":20},{"itemId":"creation:x","x":1,"y":1}]'}::text::jsonb where owner_id = ${'sharmaine'}`;
+  await pg.exec(readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8'));
+  const album = await H.getAlbum(sql, {}, 'sharmaine');
+  assert.ok(album.includes('sofa') && album.includes('lamp') && album.includes('shop:seed') && !album.some((k) => k.startsWith('creation')));
+  for (const id of ['mug', 'book:Matilda', 'creation:x', 'tr-kopi']) assert.equal((await sql`select album_key(${id}::text) as k`)[0].k, albumKey(id));
 });

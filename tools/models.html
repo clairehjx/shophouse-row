@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Model sheet</title><style>body{margin:0;background:#e9c79b}canvas{display:block}</style><canvas id="c"></canvas>
+<script type="module">
+// Shows models under the game's daylight: npm run dev, then /tools/models.html?mod=/src/world/models/x.js&list=sheet
+// The module's `list` export is a function that returns [[name, THREE.Object3D], ...]. Add &light=2 for night, &cols=5, &turn=0.6, &size=1.8.
+import * as THREE from 'three';
+import { MAT, plate, words } from '/src/world/kit.js';
+const q = new URLSearchParams(location.search), items = await (await import(/* @vite-ignore */ q.get('mod')))[q.get('list') || 'sheet']();
+await document.fonts.ready;
+const cols = +(q.get('cols') || 5), size = +(q.get('size') || 1.8), turn = +(q.get('turn') || 0.5), night = q.get('light') === '2';
+const rows = Math.ceil(items.length / cols), scene = new THREE.Scene(); scene.background = new THREE.Color(night ? '#1d2746' : '#efe0c0');
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true });
+r.toneMapping = THREE.NeutralToneMapping; r.shadowMap.enabled = true; r.setSize(innerWidth, innerHeight);
+const sun = new THREE.DirectionalLight(night ? '#8fb0ff' : '#ffe9c6', night ? 0.95 : 3.1), W = cols * size, H = rows * size * 1.25; sun.position.set(-7, 12, 9); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -W, right: W, top: H, bottom: -H }); scene.add(sun, new THREE.HemisphereLight(night ? '#6f86b8' : '#eef0ea', '#c98f6a', night ? 0.85 : 1.3));
+MAT.lamp.emissiveIntensity = night ? 3.4 : 0.5; MAT.window.emissiveIntensity = night ? 1.15 : 0.12;
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(W * 3, H * 3).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#d9b98c' })); floor.receiveShadow = true; scene.add(floor);
+items.forEach(([name, o], i) => {
+  const x = (i % cols - (cols - 1) / 2) * size, z = (Math.floor(i / cols) - (rows - 1) / 2) * size * 1.25, g = new THREE.Group(); g.position.set(x, 0, z); g.add(o); o.rotation.y += turn; scene.add(g);
+  const t = plate(words(name, '#3a2430', { w: 80, h: 12, size: 11 }), size * 0.95, 0.6); t.rotation.x = -1; t.position.set(x, 0.06, z + size * 0.52); scene.add(t);
+});
+const cam = new THREE.PerspectiveCamera(26, innerWidth / innerHeight, 0.5, 200), d = Math.max(H * 0.95 / innerHeight, W * 1.08 / innerWidth) * innerHeight / (2 * Math.tan(13 * Math.PI / 180));
+cam.position.set(0, Math.sin(0.65) * d, Math.cos(0.65) * d); cam.lookAt(0, 0.35, 0); r.render(scene, cam); document.title = 'ready';
+</script>

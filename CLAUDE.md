@@ -23,9 +23,10 @@ src/world/    world.js (light, camera, day/dusk/night, taps) · post.js (finishi
               bloom, grading) · air.js (light shafts, mist) · street.js · room.js (walking, arranging) ·
               shophouse3d.js · furniture.js · character.js (solid figures from the avatar art) ·
               kit.js (merged boxes, solid(), voxels(), signs)
-src/pixel/    engine.js, avatar.js, items.js, shophouse.js (SHOP_TYPES, STREET_ORDER), icons.js, themes.js,
+src/pixel/    furniture-more.js, treasures.js, shelf-shapes.js (data that items.js pulls in), engine.js, avatar.js, items.js, shophouse.js (SHOP_TYPES, STREET_ORDER), icons.js, themes.js,
               roomGeom.js, roomEngine.js (draws the floor)
-src/data/     api.js (seam) · localStore.js · cloudStore.js · hash.js · sessionLogic.js
+src/world/models/  furniture-more.js · street-life.js (trade props, cat, birds, lanterns, flower beds, fountain) · items-sheet.js (viewer only)
+src/data/     daily.js (rules for coming back) · api.js (seam) · localStore.js · cloudStore.js · hash.js · sessionLogic.js
 src/components TopBar, Side (panel frame), Controls (keys + pad), PixelEditor, ShelfGrid, Avatar …
 src/screens/  Login, AvatarCreator, Street, Shop (yours and friends'), Setup (Decorate), Inbox, Trades, Bag, News
 api/          _db.js · _lib.js (rules + jwt) · login.js · rpc.js
@@ -42,6 +43,15 @@ test/         server.test.js
 - A panel that is solid from edge to edge makes Chrome stop drawing the canvas behind it. Keep the stepped corners.
 - `world.fixedLight = true; world.light(0 | 1 | 2)` shows day, dusk or night (`window.__world` in dev, or with
   localStorage `shophouse-row/debug`).
+
+## Reasons to come back (`src/data/daily.js`)
+- **Parcels**: one a day, three wait. **Tasters**: one a day from a friend's shelf, who keeps theirs. **Album**: everything
+  ever held (`bag_add()` in SQL fills it). **Visitor book**: one line per friend per day, only the owner sees it.
+  **News** writes itself (`happenings`). **Street project**: three gifts a day each; stages are permanent.
+- Keep it gentle: no rankings, streaks, countdowns or "0 visitors", and nothing is lost by staying away.
+- A day is Singapore's (`street_day()`). Both stores follow the same rules; `album_key()` and `albumKey()` must match (tested).
+- Changed `db/schema.sql`? Run `npm run db:setup -- --tables-only` on the live database **before** the code goes out.
+- See models up close: `npm run dev`, then `/tools/models.html?mod=/src/world/models/furniture-more.js`.
 
 ## Items model (`src/pixel/items.js`)
 - Sprites = arrays of strings, each char → `ICON_PALETTE`/`ITEM_PALETTE` colour.

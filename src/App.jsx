@@ -14,6 +14,7 @@ import DevSwitcher from './components/DevSwitcher.jsx';
 import InstallPrompt from './components/InstallPrompt.jsx';
 import { music } from './audio/soundtrack.js';
 import { setCreationsRegistry } from './pixel/items.js';
+import Parcel from './components/Parcel.jsx';
 
 const PANELS = { bag: ['Your bag', Bag], notes: ['Notes', Inbox], trades: ['Trades', Trades], news: ['News', News] };
 
@@ -32,6 +33,8 @@ export default function App() {
   const [place, setPlace] = useState(null);
   const [lastShop, setLastShop] = useState(null); // stand outside this one when you come out
   const [panel, setPanel] = useState(null);
+  const [today, setToday] = useState(null); // parcels, taster, visitors, street project (see data/daily.js)
+  const [parcel, setParcel] = useState(false);
   const [toast, setToast] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
@@ -76,7 +79,7 @@ export default function App() {
   const id = player?.id;
   useEffect(() => { if (id) api.getCreations().then((all) => setCreationsRegistry(Object.fromEntries(all.map((c) => [c.id, c])))).catch(() => {}); }, [id, refreshKey]);
 
-  const playing = !!player?.setupComplete, onboarding = player && !playing, shut = !!panel || !!onboarding;
+  const playing = !!player?.setupComplete, onboarding = player && !playing, shut = !!panel || !!onboarding || parcel;
 
   // Tell the camera which part of the screen the panels leave free
   useEffect(() => {
@@ -84,14 +87,25 @@ export default function App() {
     const fit = () => {
       const w = window.innerWidth, h = window.innerHeight, phone = w < 700;
       if (!player) world.setCover({});
-      else if (shut) world.setCover(phone ? { top: 56, bottom: h * 0.6 } : { top: 60, right: Math.min(w / 2, 600) + 14 });
+      else if (parcel) world.setCover({ top: 56, bottom: 30 });
+      else if (shut) world.setCover(phone ? { top: 56, bottom: h * (panel === 'setup' ? 0.38 : 0.6) } : { top: 60, right: Math.min(w / 2, 600) + 14 });
       else world.setCover({ top: 56, bottom: phone ? 120 : 30 });
     };
     fit(); window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [world, player, shut]);
+  }, [world, player, shut, panel, parcel]);
   useEffect(() => { if (world && !playing) { world.setActive(false); world.street.set(null); world.show('intro'); } }, [world, playing]);
   useEffect(() => { if (world && playing && !place) world.setActive(!shut); }, [world, playing, place, shut]);
+
+  // What's new today, on the street and in the top bar. Looked at again every minute.
+  useEffect(() => {
+    if (!playing) { setToday(null); return undefined; }
+    let alive = true;
+    const load = () => { if (!document.hidden) api.getToday(id).then((t) => alive && setToday(t)).catch(() => {}); };
+    load(); const t = setInterval(load, 60000);
+    return () => { alive = false; clearInterval(t); };
+  }, [playing, id, refreshKey]);
+  useEffect(() => { if (world && today) world.street.today(today); }, [world, today]);
 
   function enter(p) {
     if (!p.shopType) { note(`${p.name}’s shop is opening soon.`); return; }
@@ -100,6 +114,8 @@ export default function App() {
   function leave() { setLastShop(place?.id || null); setPlace(null); setPanel(null); refresh(); }
   const closePanel = () => { setPanel(null); refresh(); };
   const toggle = (p) => { setPanel((old) => (old === p ? null : p)); refresh(); };
+  const openParcel = () => { setPanel(null); setParcel(true); };
+  const visitProject = (where) => { setPanel(null); setPlace(null); setLastShop(`#${where}`); world.street.go(where); refresh(); };
   const logOut = () => { api.logout(); routeFor(null); };
   const Open = PANELS[panel]?.[1];
 
@@ -112,16 +128,18 @@ export default function App() {
       {ready && !player && <Login onLoggedIn={routeFor} />}
       {onboarding && <Side title={`Welcome, ${player.name}!`}><AvatarCreator player={player} onDone={routeFor} /></Side>}
 
-      {playing && <TopBar player={player} panel={panel} refreshKey={refreshKey} onPanel={toggle} onLogout={logOut} />}
+      {playing && <TopBar player={player} panel={panel} today={today} refreshKey={refreshKey} onPanel={toggle} onLogout={logOut} />}
       {playing && world && !place && (
-        <Street key={player.id} world={world} me={player} startAt={lastShop} active={!shut} onEnter={enter} onPanel={toggle} onEscape={closePanel} />
+        <Street key={player.id} world={world} me={player} startAt={lastShop} active={!shut} today={today} onParcel={openParcel} toast={note} onEnter={enter} onPanel={toggle} onEscape={closePanel} />
       )}
       {playing && world && place && (
-        <Shop key={place.id} world={world} owner={place.id === player.id ? player : place} me={player} active={!shut} arranging={panel === 'setup'} refreshKey={refreshKey}
+        <Shop key={place.id} world={world} owner={place.id === player.id ? player : place} me={player} active={!shut} today={today} arranging={panel === 'setup'} refreshKey={refreshKey}
           onPanel={setPanel} onEscape={closePanel} onLeave={leave} onChanged={refresh} toast={note} />
       )}
-      {playing && Open && <Side title={PANELS[panel][0]} onClose={closePanel}><Open player={player} toast={note} onChanged={refresh} /></Side>}
+      {playing && Open && <Side title={PANELS[panel][0]} onClose={closePanel}><Open player={player} today={today} onParcel={openParcel} onSee={visitProject} toast={note} onChanged={refresh} /></Side>}
       {playing && panel === 'look' && <Side title="Your look" onClose={closePanel}><div className="flex gap-2 mb-4 sm:hidden"><MusicButton /><button type="button" className="btn" onClick={logOut}>Log out</button></div><AvatarCreator player={player} editMode onDone={(p) => { setPlayer(p); closePanel(); }} /></Side>}
+
+      {playing && parcel && <Parcel player={player} onClose={() => { setParcel(false); refresh(); }} />}
 
       {toast && <div className="toast" role="status">{toast}</div>}
       <InstallPrompt />

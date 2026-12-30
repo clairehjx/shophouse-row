@@ -1,6 +1,9 @@
 // Item catalogue. Signature items reuse the shop icons; generic items add a few
 // shared treasures. Sprites use the shared ICON_PALETTE. Keep this small (~20)
 // at launch per the game plan; expand later.
+import { MORE_FURNITURE } from './furniture-more.js';
+import { TREASURE_SETS } from './treasures.js';
+import { SHELF_SHAPES } from './shelf-shapes.js';
 import { SHOP_ICONS, ICON_PALETTE } from './icons.js';
 import { spriteSize } from './engine.js';
 import { TILE, ROOM_W, ROOM_H, DISP_C0, DISP_R0 } from './roomGeom.js';
@@ -507,7 +510,8 @@ const planter = [
 ];
 
 // Placeable furniture ids (listed in the bag/editor furniture palette).
-export const FURNITURE_IDS = ['armchair', 'sofa', 'bed', 'table', 'bookshelf', 'lamp', 'rug', 'planter'];
+export const FURNITURE_IDS = ['armchair', 'sofa', 'bed', 'table', 'bookshelf', 'lamp', 'rug', 'planter', ...MORE_FURNITURE.map((f) => f.id)];
+export { TREASURE_SETS }; // five sets of six that turn up in parcels (data/daily.js)
 
 // Starter floor-tile patterns for the Floor Tile Designer. These are NOT catalogue items —
 // they're just CREATE_SIZE (12×12) example pictures you can load into the editor and tweak,
@@ -589,6 +593,8 @@ export const ITEMS = [
   { id: 'lamp', name: 'Floor Lamp', category: 'furniture', sprite: lamp },
   { id: 'rug', name: 'Rug', category: 'furniture', sprite: rug },
   { id: 'planter', name: 'Leafy Planter', category: 'furniture', sprite: planter },
+  ...MORE_FURNITURE,
+  ...TREASURE_SETS.flatMap((set) => set.items.map((i) => ({ ...i, category: 'treasure' }))),
 ];
 
 export const ITEMS_BY_ID = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
@@ -597,6 +603,14 @@ export const ITEMS_BY_ID = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
 // whoever holds it). The UI keeps this registry in sync via setCreationsRegistry.
 let CREATIONS = {};
 export function setCreationsRegistry(map) { CREATIONS = map || {}; }
+
+// Four shapes for each kind of shelf goods. A word in the name picks one ("baguette"); otherwise the name always gives the same one.
+function shapeFor(prefix, name, usual) {
+  const shapes = SHELF_SHAPES[prefix] || [], low = name.toLowerCase();
+  const named = shapes.find((s) => s.words.some((w) => new RegExp(`\\b${w}`).test(low))); if (named) return named.sprite;
+  let h = 7; for (const ch of low) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return [usual, ...shapes.map((s) => s.sprite)][h % (shapes.length + 1)];
+}
 
 // Resolve any item id to {id,name,category,sprite}. Shelf goods use "<prefix>:<name>"
 // and custom decorations use "creation:<id>" — both live in the inventory and trade
@@ -618,7 +632,7 @@ export function resolveItem(itemId) {
         if (def.main) palette = { ...ICON_PALETTE, [def.main]: `#${rest.slice(ci + 2)}` };
         rest = rest.slice(0, ci);
       }
-      return { id: itemId, name: rest, category: prefix, sprite: def.sprite, palette };
+      return { id: itemId, name: rest, category: prefix, sprite: shapeFor(prefix, rest, def.sprite), palette };
     }
   }
   const it = ITEMS_BY_ID[itemId];

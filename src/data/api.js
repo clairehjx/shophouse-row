@@ -56,6 +56,18 @@ export const api = {
   // notifications
   getCounts: store.getCounts,
 
+  // reasons to come back: parcels, tasters, album, visitor book, street project
+  getToday: store.getToday,
+  openParcel: store.openParcel,
+  takeSample: store.takeSample,
+  getAlbum: store.getAlbum,
+  visitShop: store.visitShop,
+  listVisits: store.listVisits,
+  markVisitsRead: store.markVisitsRead,
+  listHappenings: store.listHappenings,
+  getStreet: store.getStreet,
+  giveToStreet: store.giveToStreet,
+
   // dev only (local store)
   devSwitch: store.devSwitch,
   resetStore: store.resetStore,

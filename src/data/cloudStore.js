@@ -97,3 +97,15 @@ export async function markNewsRead() { return rpc('markNewsRead'); }
 export async function getCounts() { return rpc('getCounts'); }
 export function devSwitch() { throw new Error('devSwitch is local-only'); }
 export function resetStore() { /* no-op in cloud */ }
+
+// ---- reasons to come back ----
+export async function getToday() { return rpc('getToday'); }
+export async function openParcel() { return rpc('openParcel'); }
+export async function takeSample(me, ownerId) { return rpc('takeSample', { ownerId }); }
+export async function getAlbum() { return rpc('getAlbum'); }
+export async function visitShop(me, ownerId, stamp) { return rpc('visitShop', { ownerId, stamp }); }
+export async function listVisits() { return rpc('listVisits'); }
+export async function markVisitsRead() { return rpc('markVisitsRead'); }
+export async function listHappenings() { return rpc('listHappenings'); }
+export async function getStreet() { return rpc('getStreet'); }
+export async function giveToStreet(me, itemId) { return rpc('giveToStreet', { itemId }); }

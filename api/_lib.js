@@ -1,7 +1,8 @@
 // Everything the game can ask the server to do. Files starting with "_" are not routes on Vercel.
 import jwt from 'jsonwebtoken';
 import { planBeat } from '../src/data/sessionLogic.js';
-import { resolveItem } from '../src/pixel/items.js';
+import { resolveItem, shelfDefForShop } from '../src/pixel/items.js';
+import { PARCELS_WAIT, GIFTS_A_DAY, STAMPS, PROJECT_TOTAL, streetProgress, pickParcel, albumKey } from '../src/data/daily.js';
 
 const ONLINE_WINDOW = 5 * 60 * 1000;
 
@@ -38,7 +39,7 @@ export const mapPlayer = (p) => ({
 const mapShop = (s) => (s ? {
   ownerId: s.owner_id, signText: s.sign_text, awningColor: s.awning_color, wallColor: s.wall_color,
   roofColor: s.roof_color, facadeItem: s.facade_item, greeting: s.greeting,
-  interior: s.interior || [], interior2: s.interior2 || [], interiorTheme: s.interior_theme || null,
+  interior: s.interior || [], interior2: s.interior2 || [], interiorTheme: s.interior_theme || null, upstairsOpen: !!s.upstairs_open,
 } : null);
 const mapMessage = (m) => ({ id: m.id, from: m.from_player, to: m.to_player, body: m.body, read: m.read, createdAt: ms(m.created_at) });
 const mapTrade = (t) => ({ id: t.id, from: t.from_player, to: t.to_player, offeredItemId: t.offered_item_id, requestedItemId: t.requested_item_id, status: t.status, createdAt: ms(t.created_at) });
@@ -60,6 +61,9 @@ export async function touchSession(sql, playerId, prevSeen, active) {
   await sql`insert into sessions (id, player_id, started_at, last_ping_at, last_active_at, active_seconds)
     values (${nid('s')}, ${playerId}, ${iso(r.startedAt)}::timestamptz, ${iso(r.lastPingAt)}::timestamptz, ${iso(r.lastActiveAt)}::timestamptz, ${r.activeSeconds}::int)`;
 }
+
+// Something for the News board. Once per player, kind and day, however often they do it.
+const happened = (sql, me, kind) => sql`insert into happenings (player_id, kind) values (${me}, ${kind}) on conflict (player_id, kind, day) do update set at = now()`;
 
 const forbidden = { error: 'forbidden' };
 
@@ -89,6 +93,7 @@ export const handlers = {
     if (ownerId !== me) return forbidden;
     const has = (k) => Object.hasOwn(p, k);
     const text = (k, max) => (p[k] == null ? null : String(p[k]).slice(0, max));
+    const before = await handlers.getShop(sql, { ownerId });
     const room = (k) => json(Array.isArray(p[k]) ? p[k].slice(0, 400) : []);
     await sql`update shops set updated_at = now(),
       sign_text = case when ${has('signText')}::boolean then ${text('signText', 24)}::text else sign_text end,
@@ -99,9 +104,15 @@ export const handlers = {
       greeting = case when ${has('greeting')}::boolean then ${text('greeting', 120)}::text else greeting end,
       interior_theme = case when ${has('interiorTheme')}::boolean then ${text('interiorTheme', 24)}::text else interior_theme end,
       interior = case when ${has('interior')}::boolean then ${room('interior')}::text::jsonb else interior end,
-      interior2 = case when ${has('interior2')}::boolean then ${room('interior2')}::text::jsonb else interior2 end
+      interior2 = case when ${has('interior2')}::boolean then ${room('interior2')}::text::jsonb else interior2 end,
+      upstairs_open = case when ${has('upstairsOpen')}::boolean then ${!!p.upstairsOpen}::boolean else upstairs_open end
       where owner_id = ${ownerId}`;
-    return handlers.getShop(sql, { ownerId });
+    const after = await handlers.getShop(sql, { ownerId });
+    const differs = (...keys) => keys.some((k) => json(before?.[k]) !== json(after?.[k]));
+    if (differs('awningColor', 'wallColor', 'roofColor')) await happened(sql, me, 'paint');
+    if (differs('signText')) await happened(sql, me, 'sign');
+    if (differs('interior', 'interiorTheme')) await happened(sql, me, 'room');
+    return after;
   },
 
   async getInventory(sql, { ownerId }) {
@@ -125,6 +136,7 @@ export const handlers = {
     const rows = Array.isArray(sprite) ? sprite.slice(0, 24).map((r) => String(r).slice(0, 24)) : [];
     await sql`insert into creations (id, name, sprite, by_player) values (${id}, ${String(name || 'Creation').slice(0, 24)}, ${json(rows)}::text::jsonb, ${me})`;
     await sql`select bag_add(${me}::text, ${`creation:${id}`}::text, 1)`;
+    await happened(sql, me, 'tile');
     return { id };
   },
 
@@ -210,4 +222,64 @@ export const handlers = {
     return { ok: true };
   },
   async markNewsRead(sql, _p, me) { await sql`update players set news_seen_at = now() where id = ${me}`; return { ok: true }; },
+
+  // ---- Reasons to come back (the rules are in src/data/daily.js) ----
+  // Everything the street needs to know about your day. Also where new parcels turn up.
+  async getToday(sql, _p, me) {
+    const have = await handlers.getAlbum(sql, {}, me), picks = [];
+    for (let i = 0; i < PARCELS_WAIT; i++) picks.push(pickParcel([...have, ...picks]));
+    const [{ n }] = await sql`select bring_parcels(${me}::text, array(select jsonb_array_elements_text(${json(picks)}::text::jsonb)), ${PARCELS_WAIT}::int) as n`;
+    const [t] = await sql`select
+      (select sample_day is distinct from street_day() from players where id = ${me}) as sample,
+      (select count(distinct visitor_id) from visits where owner_id = ${me} and at > coalesce((select book_seen_at from players where id = ${me}), 'epoch'))::int as visitors,
+      (select count(*) from donations)::int as total`;
+    return { parcels: n, sample: t.sample, visitors: t.visitors, street: t.total };
+  },
+  async openParcel(sql, _p, me) {
+    const have = await handlers.getAlbum(sql, {}, me);
+    const [{ item }] = await sql`select open_parcel(${me}::text) as item`;
+    return item ? { ok: true, itemId: item, fresh: !have.includes(albumKey(item)) } : { ok: false, error: 'No parcels waiting.' };
+  },
+  async takeSample(sql, { ownerId }, me) {
+    if (ownerId === me) return { ok: false, error: 'Tasters come from friends.' };
+    const [p] = await sql`select shop_type from players where id = ${ownerId}`;
+    const prefix = shelfDefForShop(p?.shop_type)?.prefix;
+    const [pick] = prefix ? await sql`select item_id from inventory where player_id = ${ownerId} and qty > 0 and item_id like ${`${prefix}:%`} order by random() limit 1` : [];
+    if (!pick) return { ok: false, error: 'Their shelf is empty today.' };
+    const [{ ok }] = await sql`select take_sample(${me}::text, ${pick.item_id}::text) as ok`;
+    return ok ? { ok: true, itemId: pick.item_id } : { ok: false, error: "You've had today's taster. There's another tomorrow." };
+  },
+  async getAlbum(sql, _p, me) { return (await sql`select item_key from album where player_id = ${me}
+    union select album_key(item_id) from inventory where player_id = ${me} and album_key(item_id) is not null`).map((r) => r.item_key); },
+
+  async visitShop(sql, { ownerId, stamp }, me) {
+    if (ownerId === me) return { ok: false };
+    const mark = STAMPS.includes(stamp) ? stamp : null;
+    await sql`insert into visits (owner_id, visitor_id, stamp) select id, ${me}, ${mark}::text from players where id = ${ownerId}
+      on conflict (owner_id, visitor_id, day) do update set at = now(), stamp = coalesce(excluded.stamp, visits.stamp)`;
+    return { ok: true };
+  },
+  // Only your own book: nobody sees how many visitors anyone else had.
+  async listVisits(sql, _p, me) {
+    return (await sql`select v.visitor_id, v.at, v.stamp, v.at > coalesce(p.book_seen_at, 'epoch') as fresh from visits v join players p on p.id = v.owner_id
+      where v.owner_id = ${me} order by v.at desc limit 60`).map((v) => ({ from: v.visitor_id, at: ms(v.at), stamp: v.stamp, fresh: v.fresh }));
+  },
+  async markVisitsRead(sql, _p, me) { await sql`update players set book_seen_at = now() where id = ${me}`; return { ok: true }; },
+  async listHappenings(sql) {
+    return (await sql`select * from happenings where at > now() - interval '60 days' order by at desc limit 30`).map((h) => ({ by: h.player_id, kind: h.kind, at: ms(h.at) }));
+  },
+
+  async getStreet(sql, _p, me) {
+    const [t] = await sql`select count(*)::int as total, (count(*) filter (where player_id = ${me} and day = street_day()))::int as mine from donations`;
+    const who = await sql`select distinct p.name from donations d join players p on p.id = d.player_id order by p.name`;
+    return { total: t.total, left: Math.max(0, GIFTS_A_DAY - t.mine), helpers: who.map((w) => w.name) };
+  },
+  async giveToStreet(sql, { itemId }, me) {
+    const [{ n }] = await sql`select give_to_street(${me}::text, ${nid('d')}::text, ${String(itemId)}::text, ${GIFTS_A_DAY}::int, ${PROJECT_TOTAL}::int) as n`;
+    if (n <= 0) return { ok: false, error: { '-1': "That's plenty for today. Thank you!", '-2': 'Everything is built!' }[n] || "You don't have that item." };
+    const was = streetProgress(n - 1).stages, now = streetProgress(n).stages;
+    const grew = Object.keys(now).find((k) => now[k] > was[k]) || null;
+    if (grew) await happened(sql, me, `street:${grew}:${now[grew]}`);
+    return { ok: true, total: n, grew };
+  },
 };

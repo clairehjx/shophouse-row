@@ -1,28 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import Controls from '../components/Controls.jsx';
 import api from '../data/api.js';
+import { setCreationsRegistry } from '../pixel/items.js';
 import { SHOP_TYPE_MAP, streetIndex } from '../pixel/shophouse.js';
 
 // Walking along the street. The drawing is in world/street.js; this loads who's there and what the buttons do.
-export default function Street({ world, me, startAt, active, onEnter, onPanel, onEscape }) {
+export default function Street({ world, me, startAt, active, today, onParcel, toast, onEnter, onPanel, onEscape }) {
   const [players, setPlayers] = useState([]);
   const [shops, setShops] = useState({});
   const [near, setNear] = useState(null);
   const [jump, setJump] = useState(false);
-  const placed = useRef(false), handlers = useRef({}); handlers.current = { onEnter, onPanel };
+  const placed = useRef(false), handlers = useRef({}); handlers.current = { onEnter, onPanel, onParcel, toast };
 
   useEffect(() => {
     let alive = true;
     const load = async () => {
       if (document.hidden && placed.current) return;
-      const [ps, list] = await Promise.all([api.listPlayers(), api.listShops()]); if (!alive) return;
+      const [ps, list, tiles] = await Promise.all([api.listPlayers(), api.listShops(), api.getCreations()]); if (!alive) return;
+      setCreationsRegistry(Object.fromEntries(tiles.map((c) => [c.id, c]))); // a home-made picture can be in a shop window
       const byOwner = Object.fromEntries(list.map((s) => [s.ownerId, s]));
       ps.sort((a, b) => streetIndex(a.id) - streetIndex(b.id));
       setPlayers(ps); setShops(byOwner);
       world.street.set({ players: ps, shops: byOwner, me });
-      if (!placed.current) { placed.current = true; world.street.place(startAt || me.id); world.show('street'); }
+      if (!placed.current) { placed.current = true; if (startAt?.startsWith('#')) world.street.go(startAt.slice(1)); else world.street.place(startAt || me.id); world.show('street'); }
     };
-    Object.assign(world.on, { near: setNear, enter: (p) => handlers.current.onEnter(p), act: (what) => handlers.current.onPanel(what) });
+    Object.assign(world.on, { near: setNear, enter: (p) => handlers.current.onEnter(p), act: (what) => { const h = handlers.current; if (what === 'parcel') h.onParcel(); else if (what === 'cat') h.toast('Purrrr.'); else h.onPanel(what); } });
     load();
     const t = setInterval(() => load().catch(() => {}), 30000); // friends come and go
     return () => { alive = false; clearInterval(t); };
@@ -33,6 +35,7 @@ export default function Street({ world, me, startAt, active, onEnter, onPanel, o
     <>
       <Controls world={world} active={active && !jump} onAct={() => near && onEnter(near)} label={label} onEscape={() => (jump ? setJump(false) : onEscape())}>
         <button type="button" className="btn min-h-[52px]" onClick={() => setJump(true)}>All shops</button>
+        {near?.id === me.id && today?.parcels > 0 && <button type="button" className="btn btn-main min-h-[52px]" onClick={onParcel}>Open a parcel</button>}
       </Controls>
       {jump && (
         <div className="veil" onClick={() => setJump(false)}>

@@ -5,6 +5,9 @@ import { randomAvatar } from '../pixel/avatar.js';
 import { builder, dispose, clumps, ball, random, PINK, GREEN, plate, words } from './kit.js';
 import { shophouse, HOUSE_W, DOOR_X } from './shophouse3d.js';
 import { character } from './character.js';
+import { resolveItem } from '../pixel/items.js';
+import { streetProgress } from '../data/daily.js';
+import { cat, bird, parcel, lanternString, flowerbed, fountain } from './models/street-life.js';
 
 const GAP = HOUSE_W + 0.06, SPEED = 5.2, FRONT = 0.45, BACK = 5;
 
@@ -13,7 +16,7 @@ const DEMO = STREET_ORDER.map((id, i) => ({ id, name: 'Welcome', shopType: SHOP_
 
 export function createStreet(on, calm) {
   const group = new THREE.Group(), houses = [], folk = new Map(), me = character(null);
-  let players = [], shops = {}, mine = null, scenery = null, count = 0, path = null, then = null, near = -1, post = null, lamps = [];
+  let players = [], shops = {}, mine = null, scenery = null, count = 0, path = null, then = null, near = -1, post = null, lamps = [], pots = [], life = null, extras = null, extrasKey = '', parcels = 0, given = 0;
   group.add(me.g);
   const pos = { x: 0, z: 1.6 };
   const xOf = (i) => (i - (players.length - 1) / 2) * GAP, half = () => players.length * GAP / 2;
@@ -30,7 +33,7 @@ export function createStreet(on, calm) {
     // The news board and letter box stand on the two joins between houses nearest the middle that have no lamp
     const j = Math.floor(n / 2) - (Math.floor(n / 2) % 2 ? 0 : 1), N0 = -half() + j * GAP, L0 = N0 + GAP * 2;
 
-    const props = builder(), leaves = [], rand = random(42), pots = [];
+    const props = builder(), leaves = [], rand = random(42); pots = [];
     lamps = [];
     for (let x = -half() ; x <= half() + 0.1; x += GAP * 2) {
       props.box(0.3, 0.14, 0.3, dark, x, 0, 2.6).box(0.09, 4.1, 0.09, dark, x, 0.1, 2.6).box(0.3, 0.36, 0.3, '#fff', x, 4.15, 2.6, 'lamp').box(0.42, 0.09, 0.42, dark, x, 4.51, 2.6);
@@ -39,7 +42,7 @@ export function createStreet(on, calm) {
       const bx = x + GAP; if (bx < half() && Math.abs(bx - N0) > 1 && Math.abs(bx - L0) > 1) { props.box(1.7, 0.08, 0.5, wood, bx, 0.42, 2.45, 'plank'); for (const k of [-0.7, 0.7]) props.box(0.1, 0.42, 0.42, dark, bx + k, 0, 2.45); pots.push(bx - 1.35, bx + 1.35); }
     }
     for (const x of pots) { props.box(0.5, 0.36, 0.5, teal, x, 0, 2.5); leaves.push(...ball(rand, x, 0.48, 2.5, 0.18, 18)); }
-    for (const [x, z, k] of [[-half() - 2.4, -0.6, 1.1], [half() + 2.4, -0.6, 1.15], [-half() - 2.7, 5.4, 0.8], [half() + 2.6, 5.5, 0.75]]) {
+    for (const [x, z, k] of [[-half() - 2.4, -0.6, 1.1], [half() + 2.4, -0.6, 1.15], [-half() - 2.7, 5.4, 0.8]]) {
       props.box(1.3, 0.5, 1.3, wood, x, 0, z, 'plank').box(1.1, 0.06, 1.1, dark, x, 0.5, z).box(0.28, 2.2 * k, 0.28, dark, x, 0.5, z);
       scenery.add(clumps([...ball(rand, x, 3.2 * k, z, 1.15 * k, 130), ...ball(rand, x - 0.5, 2.7 * k, z + 0.4, 0.65 * k, 45)], PINK));
     }
@@ -59,15 +62,43 @@ export function createStreet(on, calm) {
     for (const k of [-0.5, 0.5]) props.box(0.1, 1.75, 0.1, dark, N0 + k, 0, 2.3);
     props.box(1.1, 0.95, 0.1, wood, N0, 0.72, 2.3, 'plank').box(1.25, 0.1, 0.3, teal, N0, 1.72, 2.3); for (const [k, y, c] of [[-0.32, 0.82, cream], [0.02, 0.86, '#ffd98a'], [0.33, 0.8, '#f7c0c6']]) props.box(0.27, 0.4, 0.02, c, N0 + k, y, 2.36);
     scenery.add(props.build()); if (leaves.length) scenery.add(clumps(leaves, GREEN, 0.6));
+    populate(n);
     const news = plate(words('NEWS', '#fff0c4', { w: 40, h: 14, size: 13 }), 0.85, 0.5); news.position.set(N0, 1.48, 2.362); scenery.add(news);
   }
+
+  // A cat naps at a different door each day, and birds sit on the wire
+  function populate(n) {
+    if (life) dispose(life.g);
+    const d = new Date(), day = d.getFullYear() * 372 + d.getMonth() * 31 + d.getDate(), rand = random(day), g = new THREE.Group(), i = Math.floor(rand() * n), c = cat(d.getHours() % 3 ? 'sleep' : 'sit');
+    c.position.set(xOf(i) - 0.42, 0.05, 0.62); c.rotation.y = 0.5 - rand(); g.add(c);
+    const birds = [0, 1, 2, 3, 4].map(() => {
+      const span = Math.floor(rand() * Math.floor(n / 2)), t = 0.15 + rand() * 0.7, o = bird();
+      o.position.set(-half() + (span + t) * GAP * 2, 4.41 - Math.sin(t * Math.PI) * 0.35, 2.6); o.scale.setScalar(1.5); o.rotation.y = rand() > 0.5 ? -0.5 : Math.PI + 0.5; g.add(o); return { o, y: o.position.y, wait: rand() * 7 };
+    });
+    life = { g, cat: c, birds }; group.add(g);
+  }
+  // Parcels at your own door, and what the row has built together
+  function dress() {
+    const i = players.findIndex((p) => p.id === mine?.id), { stages } = streetProgress(given), key = JSON.stringify([i, parcels, stages, players.length]);
+    if (key === extrasKey) return; extrasKey = key;
+    if (extras) dispose(extras);
+    extras = new THREE.Group(); group.add(extras); const n = players.length;
+    const add = (make, x, y, z) => { const b = builder(); make(b); const o = b.build(); o.position.set(x, y, z); extras.add(o); };
+    if (i >= 0 && parcels) add((b) => parcel(b, Math.min(3, parcels), 0, 0), xOf(i) - 1.72, 0.05, 0.95);
+    if (stages.lanterns) for (let k = 0; k < n; k++) add((b) => lanternString(b, GAP, stages.lanterns), xOf(k), 5.3, 1.1);
+    if (stages.flowers) for (let k = 0; k < n; k++) add((b) => flowerbed(b, stages.flowers, k + 1), xOf(k) + (pots.some((x) => Math.abs(x - xOf(k) - 0.55) < 1.1) ? -0.55 : 0.55), 0, 2.55); // clear of the pots by the benches
+    if (stages.fountain) add((b) => fountain(b, stages.fountain), half() + 2.75, 0, 2.6);
+  }
+  function today(t) { parcels = t.parcels || 0; given = t.street || 0; dress(); }
+  // Stand where a project can be seen
+  function go(what) { place(players[Math.floor(players.length / 2)]?.id); if (what === 'fountain') { pos.x = half() + 1; pos.z = 3.4; } else pos.z = 3.6; }
 
   // Only houses that changed are built again
   function set(data) {
     const demo = !data; players = [...(data?.players || DEMO)].sort((a, b) => streetIndex(a.id) - streetIndex(b.id)); shops = data?.shops || {}; const was = mine; mine = data?.me || null;
     if (players.length !== count) { build(players.length); for (const h of houses) if (h) dispose(h.g); houses.length = 0; }
     players.forEach((p, i) => {
-      const s = shops[p.id], key = JSON.stringify([p.name, p.shopType, s?.signText, s?.awningColor, s?.wallColor, s?.roofColor, s?.facadeItem]);
+      const s = shops[p.id], key = JSON.stringify([p.name, p.shopType, s?.signText, s?.awningColor, s?.wallColor, s?.roofColor, s?.facadeItem, !!resolveItem(s?.facadeItem)]);
       if (houses[i]?.key === key) return;
       if (houses[i]) dispose(houses[i].g);
       const g = shophouse(p, s, i); g.position.x = xOf(i); group.add(g); houses[i] = { g, key };
@@ -78,6 +109,7 @@ export function createStreet(on, calm) {
     players.forEach((p, i) => { if (!here.has(p.id)) return; let c = folk.get(p.id); if (!c) { c = character(p.avatar); folk.set(p.id, c); group.add(c.g); } c.wear(p.avatar); c.g.position.set(xOf(i) + 0.55, 0, 0.95 + (i % 3) * 0.12); c.left = i % 2 === 1; });
     me.g.visible = !demo; if (mine) me.wear(mine.avatar);
     if (mine && was?.id !== mine.id) place(mine.id);
+    if (demo) { parcels = 0; given = 0; } dress();
   }
   const patch = (id, shop) => { if (mine) set({ players, shops: { ...shops, [id]: shop }, me: mine }); };
   function place(id) { const i = players.findIndex((p) => p.id === id); if (i < 0) return; pos.x = xOf(i) + DOOR_X; pos.z = 1.5; path = then = null; me.back = false; me.left = false; }
@@ -91,7 +123,7 @@ export function createStreet(on, calm) {
     if (then && !path) { const go = then; then = null; me.moving = false; me.back = true; look(); go(); return; }
     const size = Math.hypot(dx, dz); me.moving = size > 0;
     if (size) { pos.x += dx / size * SPEED * dt; pos.z += dz / size * SPEED * dt; me.face(dx, dz); }
-    const end = half() + 1.2; pos.x = Math.max(-end, Math.min(end, pos.x)); pos.z = Math.max(FRONT, Math.min(BACK, pos.z));
+    const end = half() + 1.4; pos.x = Math.max(-end, Math.min(end, pos.x)); pos.z = Math.max(FRONT, Math.min(BACK, pos.z));
     look();
     if (pushing && near >= 0 && Math.abs(pos.x - xOf(near) - DOOR_X) < 0.6) on.enter?.(players[near]); // walked into the door
   }
@@ -103,6 +135,10 @@ export function createStreet(on, calm) {
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3(), box = new THREE.Box3();
   function tap(ray) {
     for (const kind in post) { const [x, z] = post[kind]; box.min.set(x - 0.75, 0, z - 0.4); box.max.set(x + 0.75, 1.9, z + 0.4); if (ray.intersectBox(box, hit)) { path = [x, 3.1]; then = () => on.act?.(kind); return; } }
+    const touched = (o, grow) => ray.intersectBox(box.setFromObject(o).expandByScalar(grow), hit);
+    if (life && touched(life.cat, 0.12)) { path = [life.cat.position.x + 0.5, 1.2]; then = () => on.act?.('cat'); return; }
+    const own = parcels && players.findIndex((p) => p.id === mine?.id);
+    if (parcels && own >= 0) { box.min.set(xOf(own) - 2.05, 0, 0.6); box.max.set(xOf(own) - 1.35, 0.9, 1.3); if (ray.intersectBox(box, hit)) { path = [xOf(own) - 1.2, 1.5]; then = () => on.act?.('parcel'); return; } }
     const g = ray.intersectPlane(plane, hit) && hit.clone();
     if (g && g.z > 0.3 && g.z < 7) { path = [g.x, Math.max(FRONT, Math.min(BACK, g.z))]; then = null; return; }
     box.min.set(-half(), 0, -3); box.max.set(half(), 6.6, 0.5); const p = ray.intersectBox(box, hit); if (!p) return;
@@ -111,7 +147,7 @@ export function createStreet(on, calm) {
   }
 
   return {
-    group, set, patch, place, tap,
+    group, set, patch, place, tap, today, go,
     get pos() { return pos; }, get half() { return half(); },
     xOf: (id) => xOf(Math.max(0, players.findIndex((p) => p.id === id))),
     // The four lamps closest to x, for the lights that really shine
@@ -120,6 +156,10 @@ export function createStreet(on, calm) {
     update(dt, t, camera, input, walking) {
       if (mine && walking) step(dt, input); else me.moving = false;
       me.g.position.set(pos.x, 0, pos.z); me.update(dt, t, camera, calm.matches);
+      if (life && !calm.matches) {
+        const tail = life.cat.getObjectByName('tail'), head = life.cat.getObjectByName('head'); if (tail) tail.rotation.y = Math.sin(t * 1.3) * 0.18; if (head) head.rotation.z = Math.sin(t * 0.7) * 0.05;
+        for (const b of life.birds) { const h = (t + b.wait) % 7; b.o.position.y = b.y + (h < 0.4 ? Math.abs(Math.sin(h * Math.PI * 5)) * 0.07 : 0); }
+      }
       for (const c of folk.values()) c.update(dt, t, camera, calm.matches);
     },
   };

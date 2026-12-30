@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import { builder, voxels, canvas, texture, PX } from './kit.js';
 import { drawSprite } from '../pixel/engine.js';
 
+import { MORE_MODELS } from './models/furniture-more.js';
+
 const WOOD = '#8a5633', DARK = '#5a3826', PALE = '#c79468', ROSE = '#d98aa8', ROSE2 = '#b56b86', LINEN = '#fbeed2';
 const MODELS = {
   armchair(b) {
@@ -53,6 +55,7 @@ export function placeable(itemId, rot = 0) {
   const it = resolveItem(itemId); if (!it?.sprite) return null;
   if (it.category === 'creation' || itemId === 'rug') return flat(it.sprite, it.palette || ITEM_PALETTE, rot);
   const g = new THREE.Group(), turn = new THREE.Group(); g.add(turn); turn.rotation.y = -rot * Math.PI / 2;
-  if (MODELS[itemId]) { const b = builder(); MODELS[itemId](b); turn.add(b.build()); } else turn.add(voxels(it.sprite, it.palette || ITEM_PALETTE, PX * 0.85, 4));
+  const make = MODELS[itemId] || MORE_MODELS[itemId];
+  if (make) { const b = builder(); make(b); turn.add(b.build()); } else turn.add(voxels(it.sprite, it.palette || ITEM_PALETTE, PX * 0.85, 4));
   return g;
 }

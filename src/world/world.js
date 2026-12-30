@@ -40,6 +40,8 @@ export function createWorld(el) {
   Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 11, bottom: -9, near: 1, far: 50 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03; sun.shadow.radius = 5;
   const sky = new THREE.HemisphereLight('#fff', '#c98f6a', 1); scene.add(sun, sun.target, sky);
   const points = [0, 1, 2, 3].map(() => { const l = new THREE.PointLight('#ffb060', 1, 8, 1.6); scene.add(l); return l; });
+  // A little warm light that goes where you go after dark, so faces stay readable
+  const carried = new THREE.PointLight('#ffd2a0', 0, 5, 1.4); scene.add(carried);
   const back = canvas(4, 256), backTex = new THREE.CanvasTexture(back); backTex.colorSpace = THREE.SRGBColorSpace; scene.background = backTex;
   scene.fog = new THREE.Fog('#fff', 20, 60);
   const post = createPost(renderer, scene, camera), air = createAir(); scene.add(air.group);
@@ -50,7 +52,8 @@ export function createWorld(el) {
     now = t;
     sun.color = mix('#ffe9c6', '#ff9a5c', '#8fb0ff'); sun.intensity = num(3.1, 1.7, 0.95); sunAt.set(num(-7, -5, 6), num(12, 7, 11), num(9, 8, 8));
     sky.color = mix('#eef0ea', '#a39bb0', '#6f86b8'); sky.groundColor = mix('#c98f6a', '#b0705a', '#4a4468'); sky.intensity = num(1.3, 1, 0.85);
-    MAT.lamp.emissiveIntensity = num(0.5, 2.9, 3.4); MAT.window.emissiveIntensity = num(0.12, 1.05, 1.15);
+    MAT.lamp.emissiveIntensity = num(0.5, 2.9, 3.4); MAT.window.emissiveIntensity = num(0.16, 1.05, 1.15);
+    MAT.window.color = mix('#a9cfdc', '#ffd0a0', '#ffd9a0'); MAT.window.emissive = mix('#8fd0ee', '#ff9d42', '#ff9d42'); // sky by day, lamplight after dark
     const g = back.getContext('2d'), r = g.createLinearGradient(0, 0, 0, 256), hex = (...v) => `#${mix(...v).getHexString()}`;
     r.addColorStop(0, hex('#9cc3b8', '#48636f', '#141f3c')); r.addColorStop(0.55, hex('#f3dcb4', '#dc9c78', '#3d4a78')); r.addColorStop(1, hex('#dfa87c', '#a06a50', '#4a4468'));
     g.fillStyle = r; g.fillRect(0, 0, 4, 256); backTex.needsUpdate = true;
@@ -77,14 +80,14 @@ export function createWorld(el) {
   function goalFor(fw, fh, t) {
     const c = { cx: fw / 2, cy: cover.top + fh / 2 };
     if (view === 'room') {
-      const all = Math.min(fw / 13.2, fh / (arranging ? 9.8 : 8.6)), k = arranging ? all : Math.max(all, Math.min(62, fh / 7.5));
-      const seen = fw / k, slack = Math.max(0, 6.3 - seen / 2), p = room.pos;
-      return { ...c, x: arranging ? 0 : Math.max(-slack, Math.min(slack, p.x)), y: 0.55, z: arranging ? -0.1 : -0.1 + p.z * 0.1, k, up: arranging ? 1.02 : 0.6, sharp: arranging ? 9 : 3.4, soft: arranging ? 30 : 11 };
+      const all = Math.min(fw / 13.2, fh / (arranging ? 9.8 : 8.6)), k = arranging ? all : Math.max(all, Math.min(66, fh / 7.5));
+      const seen = fw / k, slack = Math.max(0, 6.3 - seen / 2), p = room.pos, tall = fh > fw * 1.2;
+      return { ...c, x: arranging ? 0 : Math.max(-slack, Math.min(slack, p.x)), y: 0.55, z: arranging ? -0.1 : -0.1 + p.z * 0.1, k, up: arranging ? 1.02 : tall ? 0.84 : 0.6, sharp: arranging ? 9 : tall ? 5.4 : 3.4, soft: arranging ? 30 : 11 };
     }
     if (view === 'front') return { ...c, x: street.xOf(frontOf), y: 3.05, z: 0, k: Math.min(fw / 5.2, fh / 7.6), up: 0.14, sharp: 2.6, soft: 11 };
     if (view === 'intro') return { ...c, x: calm.matches ? 0 : Math.sin(t * 0.05) * Math.max(0, street.half - 9), y: 2.7, z: 0, k: Math.max(fh / 11, fw / 30), up: 0.24, sharp: 2, soft: 9 };
     const p = street.pos, k = Math.min(Math.max(fw / 13, 66), fh / 6.9);
-    return { ...c, x: Math.max(-street.half, Math.min(street.half, p.x + 0.4)), y: 2.55, z: 0.6 + (p.z - 1.5) * 0.25, k, up: 0.2, sharp: 2.1, soft: 9 };
+    return { ...c, x: Math.max(-street.half, Math.min(street.half + 1.4, p.x + 0.4)), y: 2.55, z: 0.6 + (p.z - 1.5) * 0.25, k, up: 0.2, sharp: 2.1, soft: 9 };
   }
   function frame(dt, t) {
     const fw = Math.max(80, W - cover.right), fh = Math.max(110, H - cover.top - cover.bottom), goal = goalFor(fw, fh, t);
@@ -101,6 +104,7 @@ export function createWorld(el) {
     const inside = view === 'room', x = inside ? 0 : Math.round(eye.x);
     sun.target.position.set(x, 0, 0); sun.position.copy(sunAt).setX(x + sunAt.x);
     const spots = inside ? (room.floorName === 'shop' ? [[-3.6, 2.2, -1.4], [-0.5, 2.2, -1.4], [2.2, 2.2, -1.4], [0, 2.4, 2]] : [[-4.2, 2.1, -2.7], [4.2, 2.1, -2.7], [0, 2.4, 1.5], [0, 2.4, -1]]) : street.lampsNear(eye.x);
+    const who = inside ? room : street; carried.position.set(who.pos.x + 0.3, 1.9, who.pos.z + 1.3); carried.intensity = view === 'intro' || arranging ? 0 : num(0, 2.2, 3.6);
     points.forEach((l, i) => { const s = spots[i]; l.intensity = !s ? 0 : inside ? num(3, 8, 9) : num(0.5, 16, 19); if (s) l.position.set(...s); });
   }
 

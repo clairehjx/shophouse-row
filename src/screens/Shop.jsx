@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Controls from '../components/Controls.jsx';
 import ShelfGrid from '../components/ShelfGrid.jsx';
 import Setup from './Setup.jsx';
+import ItemSprite from '../components/ItemSprite.jsx';
 import api from '../data/api.js';
+import { STAMPS } from '../data/daily.js';
+import { sfx } from '../audio/soundtrack.js';
 import { resolveItem, shelfDefForShop, shelfItemsFromInventory, setCreationsRegistry, isFloorTile, isFurniture, rotatePlacement, placeableName } from '../pixel/items.js';
 
 // Inside a shop: yours or a friend's. The room itself is world/room.js.
-export default function Shop({ world, owner, me, active, arranging, refreshKey, onPanel, onEscape, onLeave, onChanged, toast }) {
+export default function Shop({ world, owner, me, active, today, arranging, refreshKey, onPanel, onEscape, onLeave, onChanged, toast }) {
   const isOwn = owner.id === me.id;
   const [data, setData] = useState(null); // { shop, ownerInv, myInv }
   const [creations, setCreations] = useState([]);
@@ -48,12 +51,15 @@ export default function Shop({ world, owner, me, active, arranging, refreshKey, 
     if (!shown.current) { shown.current = true; world.room.enter(); world.show('room'); }
   }, [world, data, creations, owner, me, isOwn]);
 
+  // Signs the visitor book. Your friend sees it next time they play.
+  useEffect(() => { if (!isOwn) api.visitShop(me.id, owner.id).catch(() => {}); }, [isOwn, me.id, owner.id]);
+
   const goFloor = (f) => { setFloor(f); world.room.floor(f); };
   const act = (what) => {
     if (!what) return;
     if (what === 'door') onLeave();
-    else if (what === 'stairs') { if (isOwn) goFloor('upstairs'); else toast(`Upstairs is private. ${owner.name} lives there.`); } else if (what === 'stairsdown') goFloor('shop');
-    else setTalk(what);
+    else if (what === 'stairs') { if (isOwn || data.shop.upstairsOpen) goFloor('upstairs'); else toast(`Upstairs is private. ${owner.name} lives there.`); } else if (what === 'stairsdown') goFloor('shop');
+    else { if (what === 'counter') sfx('bell'); setTalk(what); }
   };
   latest.current.act = act;
   useEffect(() => { Object.assign(world.on, { near: setNear, enter: null, act: (k) => latest.current.act(k), refused: (why) => toast(why === 'door' ? 'Keep the way in clear!' : 'Something is already there.') }); }, [world, toast]);
@@ -64,7 +70,7 @@ export default function Shop({ world, owner, me, active, arranging, refreshKey, 
 
   const { shop, ownerInv, myInv } = data, shelf = shelfDefForShop(owner.shopType), goods = shelfItemsFromInventory(ownerInv, shelf?.prefix);
   const collected = ownerInv.filter((i) => !goods.includes(i) && !isFloorTile(i.itemId) && !isFurniture(i.itemId));
-  const labels = { shelf: shelf?.label || 'Shelf', collected: 'From friends', counter: isOwn ? 'Your counter' : `Talk to ${owner.name}`, door: 'Leave', stairs: isOwn ? 'Go upstairs' : 'Private', stairsdown: 'Go downstairs' };
+  const labels = { shelf: shelf?.label || 'Shelf', collected: 'From friends', counter: isOwn ? 'Your counter' : `Talk to ${owner.name}`, door: 'Leave', stairs: isOwn || shop.upstairsOpen ? 'Go upstairs' : 'Private', stairsdown: 'Go downstairs' };
 
   // --- Arranging ---
   const which = floor === 'shop' ? 'interior' : 'interior2', placed = shop[which] || [];
@@ -75,7 +81,7 @@ export default function Shop({ world, owner, me, active, arranging, refreshKey, 
       // Show it as used straight away, so fast taps can't place the same one twice
       now.inv = now.inv.map((i) => (i.itemId === itemId ? { ...i, qty: i.qty - 1 } : i)).filter((i) => i.qty > 0);
       now.placed = [...now.placed, { itemId, x, y, rot: 0 }];
-      save({ [which]: now.placed }, true); setBag(now.inv);
+      save({ [which]: now.placed }, true); setBag(now.inv); sfx('pop');
       setBag(await api.removeInventoryItem(me.id, itemId, false));
     },
     move(i, x, y) { const now = latest.current; now.placed = now.placed.map((p, j) => (j === i ? { itemId: p.itemId, x, y, rot: p.rot || 0 } : p)); save({ [which]: now.placed }, true); },
@@ -95,6 +101,11 @@ export default function Shop({ world, owner, me, active, arranging, refreshKey, 
 
   async function sendNote(body) { await api.sendMessage(me.id, owner.id, body); toast(`Note left for ${owner.name}.`); onChanged(); }
   async function trade(give, get) { const r = await api.proposeTrade(me.id, owner.id, give, get); toast(r.ok ? `Offer sent to ${owner.name}.` : r.error); onChanged(); }
+  async function taste() {
+    const r = await api.takeSample(me.id, owner.id); if (r.ok) sfx('parcel');
+    toast(r.ok ? `You took home ${placeableName(r.itemId, creations)}.` : r.error); await load(); onChanged();
+  }
+  async function stamp(id) { await api.visitShop(me.id, owner.id, id); sfx('stamp'); toast(`Stamped in ${owner.name}’s visitor book.`); }
   async function gift(itemId) { const r = await api.giftItem(me.id, owner.id, itemId); toast(r.ok ? `You gave ${owner.name} ${placeableName(itemId, creations)}.` : r.error); await load(); onChanged(); }
 
   return (
@@ -110,7 +121,7 @@ export default function Shop({ world, owner, me, active, arranging, refreshKey, 
       )}
       {talk && (
         <Talk key={talk} kind={talk} title={talk === 'counter' && !isOwn ? owner.name : labels[talk]} onClose={() => setTalk(null)}
-          {...{ owner, shop, isOwn, goods, collected, myInv, sendNote, trade, gift }} />
+          {...{ owner, shop, isOwn, goods, collected, myInv, sendNote, trade, gift, stamp, taste, taster: today?.sample }} />
       )}
     </>
   );
@@ -122,7 +133,8 @@ const Pick = ({ items, value, onChange, label }) => (
   </select>
 );
 
-function Talk({ kind, title, onClose, owner, shop, isOwn, goods, collected, myInv, sendNote, trade, gift }) {
+function Talk({ kind, title, onClose, owner, shop, isOwn, goods, collected, myInv, sendNote, trade, gift, stamp, taste, taster }) {
+  const [stamped, setStamped] = useState(null);
   const [note, setNote] = useState(''), [busy, setBusy] = useState(false);
   const [give, setGive] = useState(null), [get, setGet] = useState(null), [present, setPresent] = useState(null);
   // What's picked, or the first thing left once that one is gone
@@ -133,11 +145,21 @@ function Talk({ kind, title, onClose, owner, shop, isOwn, goods, collected, myIn
       <div className="panel pop p-5 w-full max-w-lg max-h-[84vh] overflow-y-auto" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-3 mb-3"><h2 className="heading">{title}</h2><button type="button" className="btn" onClick={onClose}>Close</button></div>
         {kind === 'shelf' && <ShelfGrid items={goods} empty={isOwn ? 'Nothing on the shelf yet. Add some under Decorate.' : 'Nothing on the shelf yet.'} />}
+        {kind === 'shelf' && !isOwn && goods.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button type="button" className="btn btn-main" disabled={busy || !taster} onClick={() => run(taste)}>Take a free taster</button>
+            <small>{taster ? `A surprise from the shelf. ${owner.name} keeps theirs.` : 'You’ve had today’s. There’s another tomorrow.'}</small>
+          </div>
+        )}
         {kind === 'collected' && <ShelfGrid items={collected} empty={isOwn ? 'Things you trade for or get as gifts go here.' : 'Nothing here yet.'} />}
         {kind === 'counter' && <p className="card font-bold break-words">{shop.greeting || 'Welcome!'}</p>}
         {kind === 'counter' && isOwn && <p className="mt-3">This is what visitors read. Change it under Decorate.</p>}
         {kind === 'counter' && !isOwn && (
           <div className="grid gap-5 mt-5">
+            <div>
+              <span className="label">Stamp the visitor book</span>
+              <div className="flex flex-wrap gap-1.5">{STAMPS.map((id) => <button key={id} type="button" className="stamp" aria-pressed={stamped === id} aria-label={`${resolveItem(id).name} stamp`} disabled={busy} onClick={() => run(async () => { await stamp(id); setStamped(id); })}><ItemSprite id={id} scale={3} /></button>)}</div>
+            </div>
             <form onSubmit={(e) => { e.preventDefault(); const text = note.trim(); if (text) run(async () => { await sendNote(text); setNote(''); }); }}>
               <label className="label" htmlFor="note">Leave a note</label>
               <div className="flex gap-2"><input id="note" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} className="field flex-1" /><button className="btn btn-main" disabled={busy || !note.trim()}>Send</button></div>

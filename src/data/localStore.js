@@ -3,9 +3,10 @@
 // the contract `api.js` exposes to the UI, and cloudStore.js has the same ones.
 import { hashCode } from './hash.js';
 import { SHOP_TYPES } from '../pixel/shophouse.js';
-import { startingInventory, resolveItem, FURNITURE_IDS } from '../pixel/items.js';
+import { startingInventory, resolveItem, shelfDefForShop, FURNITURE_IDS } from '../pixel/items.js';
 import { randomAvatar } from '../pixel/avatar.js';
 import { planBeat } from './sessionLogic.js';
+import { PARCELS_WAIT, GIFTS_A_DAY, STAMPS, PROJECT_TOTAL, streetProgress, pickParcel, albumKey } from './daily.js';
 
 // Optional snapshot of the live database, written by `scripts/pull-snapshot.mjs`.
 // When present, `npm run dev` seeds from real data instead of the synthetic demo.
@@ -322,6 +323,7 @@ export async function addCreation(ownerId, { name, sprite }) {
   state.creations[id] = { id, name: String(name || 'Creation').slice(0, 24), sprite, by: ownerId };
   if (!state.inventory[ownerId]) state.inventory[ownerId] = [];
   addToInv(state.inventory[ownerId], `creation:${id}`, 1);
+  happened(ownerId, 'tile');
   save();
   return { id };
 }
@@ -365,7 +367,11 @@ export async function saveShop(ownerId, patch) {
   await ensureSeeded();
   const shop = state.shops[ownerId];
   if (!shop) return null;
+  const before = { ...shop }, differs = (...keys) => keys.some((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(shop[k] ?? null));
   Object.assign(shop, patch);
+  if (differs('awningColor', 'wallColor', 'roofColor')) happened(ownerId, 'paint');
+  if (differs('signText')) happened(ownerId, 'sign');
+  if (differs('interior', 'interiorTheme')) happened(ownerId, 'room');
   save();
   return { ...shop };
 }
@@ -588,4 +594,88 @@ export async function markNewsRead(playerId) {
   await ensureSeeded();
   const p = state.players[playerId];
   if (p) { p.newsSeenAt = Date.now(); save(); }
+}
+
+// ---- Reasons to come back (the rules are in daily.js) ---------------------
+const today = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); // Singapore's day, like the server
+const daily = () => (state.daily ||= { visits: [], parcels: {}, album: {}, happenings: [], donations: [], seen: {}, parcelDay: {}, sampleDay: {} });
+function happened(by, kind) {
+  const d = daily(), day = today();
+  d.happenings = [{ by, kind, day, at: Date.now() }, ...d.happenings.filter((h) => h.by !== by || h.kind !== kind || h.day !== day)].slice(0, 30);
+}
+// The album is whatever was ever in the bag or the rooms; here it's filled in when it is looked at
+function albumOf(id) {
+  const keys = new Set(daily().album[id] || []), shop = state.shops[id] || {};
+  for (const i of [...(state.inventory[id] || []), ...(shop.interior || []), ...(shop.interior2 || [])]) { const k = albumKey(i.itemId); if (k) keys.add(k); }
+  return (daily().album[id] = [...keys]);
+}
+export async function getAlbum(me) { await ensureSeeded(); const a = albumOf(me); save(); return a; }
+export async function getToday(me) {
+  await ensureSeeded();
+  const d = daily(), mine = (d.parcels[me] ||= []), since = d.parcelDay[me], have = albumOf(me);
+  const days = since ? Math.round((Date.parse(today()) - Date.parse(since)) / 864e5) : PARCELS_WAIT;
+  for (let i = Math.min(PARCELS_WAIT - mine.length, days); i > 0; i--) mine.push(pickParcel([...have, ...mine]));
+  d.parcelDay[me] = today();
+  save();
+  return {
+    parcels: mine.length, sample: d.sampleDay[me] !== today(), street: d.donations.length,
+    visitors: new Set(d.visits.filter((v) => v.owner === me && v.at > (d.seen[me] || 0)).map((v) => v.from)).size,
+  };
+}
+export async function openParcel(me) {
+  await ensureSeeded();
+  const have = albumOf(me), item = daily().parcels[me]?.shift();
+  if (!item) return { ok: false, error: 'No parcels waiting.' };
+  addToInv(state.inventory[me] ||= [], item, 1);
+  albumOf(me); save();
+  return { ok: true, itemId: item, fresh: !have.includes(albumKey(item)) };
+}
+export async function takeSample(me, ownerId) {
+  await ensureSeeded();
+  if (ownerId === me) return { ok: false, error: 'Tasters come from friends.' };
+  const prefix = shelfDefForShop(state.players[ownerId]?.shopType)?.prefix;
+  const shelf = (state.inventory[ownerId] || []).filter((i) => i.itemId.startsWith(`${prefix}:`));
+  if (!shelf.length) return { ok: false, error: 'Their shelf is empty today.' };
+  if (daily().sampleDay[me] === today()) return { ok: false, error: "You've had today's taster. There's another tomorrow." };
+  daily().sampleDay[me] = today();
+  const { itemId } = shelf[Math.floor(Math.random() * shelf.length)];
+  addToInv(state.inventory[me] ||= [], itemId, 1);
+  albumOf(me); save();
+  return { ok: true, itemId };
+}
+export async function visitShop(me, ownerId, stamp) {
+  await ensureSeeded();
+  if (ownerId === me) return { ok: false };
+  const d = daily(), day = today(), old = d.visits.find((v) => v.owner === ownerId && v.from === me && v.day === day);
+  const v = old || { owner: ownerId, from: me, day, stamp: null };
+  if (!old) d.visits.push(v);
+  v.at = Date.now();
+  if (STAMPS.includes(stamp)) v.stamp = stamp;
+  save();
+  return { ok: true };
+}
+export async function listVisits(me) {
+  await ensureSeeded();
+  const seen = daily().seen[me] || 0;
+  return daily().visits.filter((v) => v.owner === me).sort((a, b) => b.at - a.at).slice(0, 60).map((v) => ({ from: v.from, at: v.at, stamp: v.stamp, fresh: v.at > seen }));
+}
+export async function markVisitsRead(me) { await ensureSeeded(); daily().seen[me] = Date.now(); save(); return { ok: true }; }
+export async function listHappenings() { await ensureSeeded(); return daily().happenings.map(({ by, kind, at }) => ({ by, kind, at })); }
+export async function getStreet(me) {
+  await ensureSeeded();
+  const all = daily().donations, mine = all.filter((g) => g.by === me && g.day === today()).length;
+  return { total: all.length, left: Math.max(0, GIFTS_A_DAY - mine), helpers: [...new Set(all.map((g) => state.players[g.by].name))].sort() };
+}
+export async function giveToStreet(me, itemId) {
+  const { total, left } = await getStreet(me);
+  if (total >= PROJECT_TOTAL) return { ok: false, error: 'Everything is built!' };
+  if (!left) return { ok: false, error: "That's plenty for today. Thank you!" };
+  albumOf(me);
+  if (!removeFromInv(state.inventory[me] || [], itemId, 1)) return { ok: false, error: "You don't have that item." };
+  daily().donations.push({ by: me, itemId, day: today(), at: Date.now() });
+  const was = streetProgress(total).stages, now = streetProgress(total + 1).stages;
+  const grew = Object.keys(now).find((k) => now[k] > was[k]) || null;
+  if (grew) happened(me, `street:${grew}:${now[grew]}`);
+  save();
+  return { ok: true, total: total + 1, grew };
 }

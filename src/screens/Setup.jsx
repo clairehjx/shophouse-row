@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import Side from '../components/Side.jsx';
-import ItemSprite from '../components/ItemSprite.jsx';
 import Placeable from '../components/Placeable.jsx';
 import ShelfGrid from '../components/ShelfGrid.jsx';
 import PixelEditor from '../components/PixelEditor.jsx';
@@ -9,7 +8,7 @@ import { AWNING_COLORS, shade } from '../pixel/shophouse.js';
 import { DECOR_ITEMS, FLOOR_TILE_TEMPLATES, SHELF_COLORS, isFloorTile, isFurniture, placeableName, placeableSprite, resolveItem, shelfDefForShop, shelfItemsFromInventory } from '../pixel/items.js';
 import { THEMES, defaultThemeFor } from '../pixel/themes.js';
 
-const TABS = [['room', 'Room'], ['front', 'Shop front'], ['shelf', 'Shelf'], ['tiles', 'Floor tiles']];
+const TABS = [['room', 'Room'], ['front', 'Front'], ['shelf', 'Shelf'], ['tiles', 'Tiles']];
 const WALLS = AWNING_COLORS.map((c) => shade(c, 0.72)), ROOFS = AWNING_COLORS.map((c) => shade(c, -0.28));
 
 function Swatches({ label, colors, value, onPick }) {
@@ -49,27 +48,27 @@ export default function Setup({ world, me, shop, inv, creations, floor, onFloor,
   }
 
   return (
-    <Side title="Decorate" onClose={onClose}>
-      <div className="flex flex-wrap gap-1.5 mb-5">{TABS.map(([id, label]) => <button key={id} type="button" className="btn" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
+    <Side title="Decorate" tray onClose={onClose} head={<div className="strip mr-auto">{TABS.map(([id, label]) => <button key={id} type="button" className="btn" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>}>
 
       {tab === 'room' && (
         <>
-          <div className="card mb-5 min-h-[72px] flex flex-wrap items-center gap-2" aria-live="polite">
+          <div className="card mb-3 min-h-[68px] flex flex-wrap items-center gap-2" aria-live="polite">
             {thing ? (
               <><b className="mr-auto">{placeableName(thing.itemId, creations)}</b><button type="button" className="btn btn-main" onClick={() => room.turn(picked)}>Turn</button><button type="button" className="btn" onClick={() => { room.pickUp(picked); world.room.pick(null); }}>Put in bag</button></>
             ) : <span>{chosen ? <>Tap the floor to put down <b>{placeableName(chosen, creations)}</b>.</> : 'Drag things to move them. Tap one to turn it or take it away.'}</span>}
           </div>
-          <div className="flex gap-1.5 mb-5">{[['shop', 'Shop floor'], ['upstairs', 'Upstairs']].map(([f, label]) => <button key={f} type="button" className="btn" aria-pressed={floor === f} onClick={() => onFloor(f)}>{label}</button>)}</div>
+          <div className="strip mb-4">{[['shop', 'Shop floor'], ['upstairs', 'Upstairs']].map(([f, label]) => <button key={f} type="button" className="btn" aria-pressed={floor === f} onClick={() => onFloor(f)}>{label}</button>)}
+            {floor === 'upstairs' && <button type="button" className="btn" aria-pressed={!!shop.upstairsOpen} onClick={() => { save({ upstairsOpen: !shop.upstairsOpen }, true); toast(shop.upstairsOpen ? 'Upstairs is private again.' : 'Friends can come upstairs now.'); }}>Friends may come up</button>}</div>
           {groups.map(([label, list]) => list.length > 0 && (
             <div key={label} className="mb-5"><span className="label">{label}</span>
-              <div className="flex flex-wrap gap-1.5">{list.map(({ itemId, qty }) => (
+              <div className="strip">{list.map(({ itemId, qty }) => (
                 <button key={itemId} type="button" className="tile" aria-pressed={chosen === itemId} title={placeableName(itemId, creations)} aria-label={`${placeableName(itemId, creations)}, ${qty} left`} onClick={() => { world.room.pick(null); setChosen(chosen === itemId ? null : itemId); }}>
                   <Placeable id={itemId} creations={creations} scale={2} />{(label === 'Little things' || qty > 1) && <small className="mx-1 font-bold">{label === 'Little things' && placeableName(itemId, creations)}{qty > 1 && ` ×${qty}`}</small>}
                 </button>))}
               </div>
             </div>))}
           <div className="mb-5"><span className="label">Walls and floor</span>
-            <div className="flex flex-wrap gap-1.5">{[[null, defaultThemeFor(me.shopType), 'like the shop'], ...Object.entries(THEMES).map(([k, t]) => [k, t, k])].map(([k, t, label]) => (
+            <div className="strip">{[[null, defaultThemeFor(me.shopType), 'like the shop'], ...Object.entries(THEMES).map(([k, t]) => [k, t, k])].map(([k, t, label]) => (
               <button key={label} type="button" className="swatch" aria-label={`Theme: ${label}`} aria-pressed={(shop.interiorTheme || null) === k} style={{ '--c': `linear-gradient(${t.wall} 50%, ${t.floorB} 50%)` }} onClick={() => save({ interiorTheme: k })}><i /></button>))}
             </div>
           </div>
@@ -87,7 +86,7 @@ export default function Setup({ world, me, shop, inv, creations, floor, onFloor,
           <span className="label">In the window</span>
           <div className="flex flex-wrap gap-1.5">
             <button type="button" className="btn" aria-pressed={!shop.facadeItem} onClick={() => save({ facadeItem: null })}>What I sell</button>
-            {DECOR_ITEMS.map((id) => <button key={id} type="button" className="tile" aria-pressed={shop.facadeItem === id} aria-label={resolveItem(id)?.name} title={resolveItem(id)?.name} onClick={() => save({ facadeItem: id })}><ItemSprite id={id} scale={2} /></button>)}
+            {[...DECOR_ITEMS, ...inv.map((i) => i.itemId).filter((id) => !DECOR_ITEMS.includes(id) && (isFloorTile(id) || resolveItem(id)?.category === 'treasure'))].map((id) => <button key={id} type="button" className="tile" aria-pressed={shop.facadeItem === id} aria-label={placeableName(id, creations)} title={placeableName(id, creations)} onClick={() => save({ facadeItem: id })}><Placeable id={id} creations={creations} scale={2} /></button>)}
           </div>
         </>
       )}

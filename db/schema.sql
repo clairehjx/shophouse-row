@@ -104,10 +104,70 @@ create index if not exists idx_sessions_player on sessions(player_id, last_ping_
 create index if not exists idx_trades_from on trades(from_player);
 create index if not exists idx_messages_from on messages(from_player);
 
+-- ---- Reasons to come back (version 2.1) ----
+-- "Today" is always Singapore's.
+create or replace function street_day() returns date language sql stable as $$ select (now() at time zone 'Asia/Singapore')::date $$;
+
+alter table shops add column if not exists upstairs_open boolean not null default false; -- may friends come up?
+alter table players add column if not exists book_seen_at timestamptz;  -- last looked at the visitor book
+alter table players add column if not exists parcel_day date;           -- last day parcels were counted up to
+alter table players add column if not exists sample_day date;           -- last day a taster was taken
+
+-- The visitor book: one line per friend per day.
+create table if not exists visits (
+  owner_id    text not null references players(id) on delete cascade,
+  visitor_id  text not null references players(id) on delete cascade,
+  day         date not null default street_day(),
+  at          timestamptz not null default now(),
+  stamp       text,
+  primary key (owner_id, visitor_id, day)
+);
+
+-- Parcels that have turned up and not been opened yet.
+create table if not exists parcels (
+  id          text primary key,
+  player_id   text not null references players(id) on delete cascade,
+  item_id     text not null,
+  created_at  timestamptz not null default now()
+);
+create index if not exists idx_parcels_player on parcels(player_id);
+
+-- The album: everything a player has ever held. 'sofa' | 'tr-kopi' | 'shop:book' (anything from the bookshop).
+create table if not exists album (
+  player_id   text not null references players(id) on delete cascade,
+  item_key    text not null,
+  at          timestamptz not null default now(),
+  primary key (player_id, item_key)
+);
+
+-- Little things that happened on the street. One line per player, kind and day.
+create table if not exists happenings (
+  player_id   text not null references players(id) on delete cascade,
+  kind        text not null,                         -- paint | sign | room | tile | street:<project>:<stage>
+  day         date not null default street_day(),
+  at          timestamptz not null default now(),
+  primary key (player_id, kind, day)
+);
+create index if not exists idx_happenings_at on happenings(at desc);
+
+-- Gifts to the street project.
+create table if not exists donations (
+  id          text primary key,
+  player_id   text not null references players(id) on delete cascade,
+  item_id     text not null,
+  day         date not null default street_day(),
+  at          timestamptz not null default now()
+);
+
+create or replace function album_key(item text) returns text language sql immutable as $$
+  select case when item like 'creation:%' then null when position(':' in item) > 0 then 'shop:' || split_part(item, ':', 1) else item end
+$$;
+
 -- Bags. Each of these is one step in the database, so two taps at once can't copy or lose an item.
 create or replace function bag_add(who text, item text, n integer) returns void language sql as $$
   insert into inventory (player_id, item_id, qty) values (who, item, n)
   on conflict (player_id, item_id) do update set qty = inventory.qty + excluded.qty;
+  insert into album (player_id, item_key) select who, album_key(item) where album_key(item) is not null on conflict do nothing;
 $$;
 
 -- Takes one, or the whole stack. False if there was nothing to take.
@@ -152,3 +212,59 @@ begin
   insert into messages (id, from_player, to_player, body) values (note_id, me, friend, note);
   return true;
 end $$;
+
+-- Count up the days since last time: one parcel each, but never more than `most` waiting.
+-- `picks` are the things to put in them, chosen by the game (see daily.js).
+create or replace function bring_parcels(me text, picks text[], most integer) returns integer language plpgsql as $$
+declare since date; waiting integer; n integer;
+begin
+  select parcel_day into since from players where id = me for update;
+  select count(*) into waiting from parcels where player_id = me;
+  n := least(most - waiting, coalesce(street_day() - since, most), coalesce(array_length(picks, 1), 0));
+  for i in 1..greatest(n, 0) loop
+    insert into parcels (id, player_id, item_id, created_at) values (gen_random_uuid()::text, me, picks[i], now() + i * interval '1 millisecond');
+  end loop;
+  update players set parcel_day = street_day() where id = me and parcel_day is distinct from street_day();
+  select count(*) into waiting from parcels where player_id = me;
+  return waiting;
+end $$;
+
+-- Open the oldest parcel. Gives back what was in it, or null.
+create or replace function open_parcel(me text) returns text language plpgsql as $$
+declare got text;
+begin
+  perform 1 from players where id = me for update;
+  delete from parcels where id = (select id from parcels where player_id = me order by created_at limit 1) returning item_id into got;
+  if got is not null then perform bag_add(me, got, 1); end if;
+  return got;
+end $$;
+
+-- One taster a day from a friend's shelf. Their own stock stays as it is.
+create or replace function take_sample(me text, item text) returns boolean language plpgsql as $$
+begin
+  update players set sample_day = street_day() where id = me and sample_day is distinct from street_day();
+  if not found then return false; end if;
+  perform bag_add(me, item, 1);
+  return true;
+end $$;
+
+-- Give one thing to the street. The new total, or 0 (not in your bag), -1 (enough for today), -2 (all built).
+create or replace function give_to_street(me text, gift_id text, item text, a_day integer, most integer) returns integer language plpgsql as $$
+declare total integer;
+begin
+  perform pg_advisory_xact_lock(815);
+  select count(*) into total from donations;
+  if total >= most then return -2; end if;
+  if (select count(*) from donations where player_id = me and day = street_day()) >= a_day then return -1; end if;
+  if not bag_take(me, item, false) then return 0; end if;
+  insert into donations (id, player_id, item_id) values (gift_id, me, item);
+  return total + 1;
+end $$;
+
+-- What people already had, or had put in their rooms, before there was an album.
+insert into album (player_id, item_key)
+  select player_id, album_key(item_id) from inventory where album_key(item_id) is not null
+  union select owner_id, album_key(p->>'itemId') from shops,
+    lateral jsonb_array_elements(case when jsonb_typeof(interior) = 'array' then interior else '[]' end || case when jsonb_typeof(interior2) = 'array' then interior2 else '[]' end) p
+    where album_key(p->>'itemId') is not null
+  on conflict do nothing;

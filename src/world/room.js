@@ -7,7 +7,7 @@ import { spriteSize } from '../pixel/engine.js';
 import { drawRoomBase } from '../pixel/roomEngine.js';
 import { resolveTheme } from '../pixel/themes.js';
 import { shade, SHOP_TYPE_MAP } from '../pixel/shophouse.js';
-import { MAT, builder, canvas, texture, plate, words, voxels, dispose, PX } from './kit.js';
+import { MAT, builder, canvas, texture, plate, words, voxels, dispose, clumps, ball, random, GREEN, PX } from './kit.js';
 import { placeable } from './furniture.js';
 import { character } from './character.js';
 
@@ -27,6 +27,23 @@ const STEPS = [[4.88, 1.2], [4.55, 0.8], [4.22, 0.4]]; // the stands' three step
 const X0 = COLS / 2, Z0 = ROWS / 2, WALL_H = 2.7, SPEED = 3.9, CELL = 0.5;
 const at = (map, x, z) => map[Math.floor(z)]?.[Math.floor(x)] ?? '#';
 
+// What you see around the room: the pavement in front, and the roofs of the town behind, soft and far away
+function backdrop() {
+  const g = new THREE.Group(), b = builder(), rand = random(23), bush = [];
+  b.box(46, 0.3, 5.2, '#dfc19c', 0, -1.15, 7.7, 'paving').box(46, 0.34, 0.24, '#fbe9c8', 0, -1.2, 10.4).box(46, 0.2, 14, '#8d7c78', 0, -1.3, 17.4);
+  for (let x = -21; x < 22; x += 3) b.box(1.5, 0.02, 0.16, '#f3dcb0', x, -1.09, 14);
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) { const x = s * (9.4 + k * 5), c = ['#e2c9a6', '#d8b7a2', '#c9cdb4'][k]; b.box(4.7, 3.4, 9.6, c, x, -1.2, -0.4).box(4.8, 0.14, 5.4, '#a6533a', x, 2.9, 2, 'roof', 0.34).box(4.8, 0.14, 5.4, '#a6533a', x, 2.9, -3, 'roof', -0.34).box(4.8, 0.2, 0.4, '#7d3b2a', x, 3.82, -0.5); for (const w of [-1.2, 1.2]) b.box(0.9, 1.1, 0.1, '#fff', x + w, 0.6, 4.45, 'window'); }
+  for (let row = 0; row < 5; row++) for (let x = -24 - row * 3; x < 24 + row * 3;) {
+    const w = 3 + rand() * 2.4, z = -9 - row * 4.6, y = -4.6 + row * 0.35 + rand() * 0.8, c = ['#b85c40', '#c47a4e', '#8f5a4a', '#5f8a84', '#a6533a'][Math.floor(rand() * 5)], wall = ['#f0dcc0', '#e6b8b0', '#cfdcc8', '#f3d9a4'][Math.floor(rand() * 4)];
+    b.box(w, 3.4, 3.4, wall, x + w / 2, y, z).box(w + 0.2, 0.14, 2.2, c, x + w / 2, y + 3.75, z + 0.95, 'roof', 0.42).box(w + 0.2, 0.14, 2.2, c, x + w / 2, y + 3.75, z - 0.95, 'roof', -0.42).box(w + 0.2, 0.16, 0.3, c, x + w / 2, y + 4.2, z);
+    for (let k = 0.7; k < w - 0.4; k += 1.1) b.box(0.55, 0.8, 0.1, '#fff', x + k, y + 1.7, z + 1.72, 'window');
+    if (rand() > 0.55) bush.push(...ball(rand, x, y + 3.2, z + 2.4, 1.1, 26));
+    x += w + 0.15;
+  }
+  for (const s of [-1, 1]) { b.box(1, 0.6, 1, '#2f7f78', s * 5.6, -0.86, 7); bush.push(...ball(rand, s * 5.6, 0.1, 7, 0.6, 40)); }
+  g.add(b.build(false), clumps(bush, GREEN, 1.6)); return g;
+}
+
 export function createRoom(on, calm) {
   const group = new THREE.Group(), stuff = new THREE.Group(), goods = new THREE.Group();
   group.add(stuff, goods); group.visible = false;
@@ -34,6 +51,7 @@ export function createRoom(on, calm) {
   let editing = false, chosen = null, picked = null, drag = null;
   const me = character(null, 0.85); group.add(me.g);
   const ring = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)), new THREE.LineBasicMaterial({ color: '#bf3f27', toneMapped: false })); ring.visible = false; group.add(ring);
+  const outside = backdrop(); group.add(outside);
   const pos = { x: 5.5, z: 7.5 }; // where you stand, in tiles
 
   // --- Walls, floor and the things that never move ---
@@ -42,6 +60,7 @@ export function createRoom(on, calm) {
     if (key === shellKey) return; shellKey = key;
     if (shell) dispose(shell);
     const b = builder(), wall = shade(theme.wall, -0.07), base = theme.base, wood = '#8a5633', dark = '#5a3826', cream = '#fbe9c8', awning = d.shop.awningColor || type?.awning || '#8fc7a0';
+    outside.position.y = floor === 'shop' ? 0 : -2.7;
     b.box(13.2, 0.5, 10.2, '#6b3f26', 0, -0.85, 0, 'plank').box(12.6, 0.35, 9.6, '#9a6238', 0, -0.35, 0, 'plank');
     const w = COLS - 1, zb = -Z0 + 0.86; // inner faces of the walls sit just behind the floor's edge
     b.box(w, WALL_H, 0.28, wall, 0, 0, zb - 0.14).box(w, 0.2, 0.06, base, 0, 0, zb + 0.03).box(w + 0.3, 0.14, 0.4, shade(base, -0.1), 0, WALL_H, zb - 0.14);

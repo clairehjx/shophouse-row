@@ -49,7 +49,7 @@ export const MAT = {
   voxel: glowing(0.08), // figures and things made of little blocks
   lit: glowing(0.42), // the same, behind a lit window or on a shelf
 };
-const DENSITY = { plain: 0.8, plank: 0.7, paving: 0.4, brick: 0.75, roof: 0.9, lamp: 1, window: 1 };
+const DENSITY = { plain: 0.8, plank: 0.7, paving: 0.4, brick: 0.75, roof: 0.9, lamp: 1, window: 1, lit: 1 };
 
 // Collects boxes, then build() makes one mesh for each surface.
 export function builder() {
@@ -92,7 +92,8 @@ export function dispose(group) {
 
 // Pixel art made solid, out of little blocks. span(x, y) gives the first and last block from back to front, or null for
 // nothing there; color(x, y, front) paints the front and back halves. Stands on y = 0, centred on `mid`, facing +z.
-export function solid(w, h, span, color, px, mid = w / 2, foot = h) {
+// `edge` paints the sides, if they should differ from the front.
+export function solid(w, h, span, color, px, mid = w / 2, foot = h, edge = color) {
   const pos = [], nor = [], cols = [], col = new THREE.Color(), spans = [];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) spans.push(span(x, y));
   const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? null : spans[y * w + x]);
@@ -106,7 +107,7 @@ export function solid(w, h, span, color, px, mid = w / 2, foot = h) {
     for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
       const q = at(x + dx, y + dy), bits = q ? [[s[0], Math.min(s[1], q[0] - 1)], [Math.max(s[0], q[1] + 1), s[1]]] : [[s[0], s[1]]];
       for (const [i, j] of bits) for (const [u, v, front] of [[i, Math.min(j, -1), false], [Math.max(i, 0), j, true]]) {
-        if (v < u) continue; const a = u * px, c = (v + 1) * px; col.set(color(x, y, front));
+        if (v < u) continue; const a = u * px, c = (v + 1) * px; col.set(edge(x, y, front));
         if (dy < 0) face([l, t, c], [r, t, c], [r, t, a], [l, t, a], [0, 1, 0]);
         else if (dy > 0) face([l, b, a], [r, b, a], [r, b, c], [l, b, c], [0, -1, 0]);
         else if (dx < 0) face([l, b, a], [l, b, c], [l, t, c], [l, t, a], [-1, 0, 0]);
@@ -128,7 +129,9 @@ export function voxels(sprite, palette, px = PX, thick = 3) {
     let x0 = 99, x1 = 0, y1 = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (on(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     const deep = (x, y) => { for (let d = 1; d < 4; d++) for (const [a, b] of [[d, 0], [-d, 0], [0, d], [0, -d]]) if (!on(x + a, y + b)) return d - 1; return 3; };
-    voxelCache.set(key, solid(w, h, (x, y) => { if (!on(x, y)) return null; const n = Math.max(1, Math.round(thick / 2)) + Math.min(2, deep(x, y)); return [-n, n - 1]; }, on, px, (x0 + x1 + 1) / 2, y1 + 1));
+    // The dark outline is for the front; from the side you see the colour just inside it
+    const side = (x, y) => { if (sprite[y][x] !== 'k') return on(x, y); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) if (on(x + a, y + b) && sprite[y + b][x + a] !== 'k') return on(x + a, y + b); return on(x, y); };
+    voxelCache.set(key, solid(w, h, (x, y) => { if (!on(x, y)) return null; const n = Math.max(1, Math.round(thick / 2)) + Math.min(2, deep(x, y)); return [-n, n - 1]; }, on, px, (x0 + x1 + 1) / 2, y1 + 1, side));
   }
   const mesh = new THREE.Mesh(voxelCache.get(key), MAT.voxel);
   mesh.castShadow = mesh.receiveShadow = true;
