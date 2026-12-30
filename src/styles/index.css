@@ -73,7 +73,7 @@ canvas{image-rendering:pixelated}
 @media(max-width:699px){
   .side{left:0;right:0;top:40%;bottom:-8px;width:auto}.side-body{padding:4px 14px 32px}.side-head{padding:10px 14px 6px}
   .side.tray{top:auto;height:39%}.side.tray .side-title{display:none}
-  .strip{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;margin-right:-14px;padding-right:14px}.strip>*{flex:none}
+  .strip{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;margin-right:-14px;padding-right:14px}.strip>*{flex:none}.side-head .strip{margin-right:auto;padding-right:0;gap:4px}.side-head .btn{padding:4px 11px}
   .top{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.top .who{margin-right:0;flex:none}.top .btn{flex:none}
   .veil{align-items:flex-end;padding:0}.veil>.panel{margin-bottom:-8px;padding-bottom:28px}
 }
